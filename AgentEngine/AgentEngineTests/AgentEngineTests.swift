@@ -5,9 +5,11 @@
 //  Created by Dmitrij Revenets on 03.09.2026.
 //
 
+import Foundation
 import XCTest
 @testable import AgentEngine
 
+@MainActor
 final class AgentEngineTests: XCTestCase {
 
     override func setUpWithError() throws {
@@ -18,19 +20,74 @@ final class AgentEngineTests: XCTestCase {
         // Put teardown code here. This method is called after the invocation of each test method in the class.
     }
 
-    func testExample() throws {
-        // This is an example of a functional test case.
-        // Use XCTAssert and related functions to verify your tests produce the correct results.
-        // Any test you write for XCTest can be annotated as throws and async.
-        // Mark your test throws to produce an unexpected failure when your test encounters an uncaught error.
-        // Mark your test async to allow awaiting for asynchronous code to complete. Check the results with assertions afterwards.
+    func testTurnCompletedChangesRunningSessionToWaiting() {
+        let running = makeSession(state: .running)
+        let event = makeEvent(type: .turnCompleted)
+
+        let result = StateReducer().reduce(running, event: event)
+
+        XCTAssertEqual(result.state, .waiting)
+        XCTAssertEqual(result.waitingSince, event.timestamp)
     }
 
-    func testPerformanceExample() throws {
-        // This is an example of a performance test case.
-        self.measure {
-            // Put the code you want to measure the time of here.
-        }
+    func testApprovalHasPriorityOverRunning() {
+        let sessions = [
+            makeSession(state: .running),
+            makeSession(state: .approvalRequired)
+        ]
+
+        XCTAssertEqual(
+            StateAggregator().globalState(for: sessions),
+            .approvalRequired
+        )
     }
 
+}
+
+private extension AgentEngineTests {
+    func makeSession(
+        state: AgentSessionState,
+        providerID: ProviderID = .codex,
+        externalSessionID: String = "test-session",
+        timestamp: Date = Date(timeIntervalSince1970: 1_700_000_000)
+    ) -> AgentSession {
+        let needsAttention = state == .waiting || state == .approvalRequired
+
+        return AgentSession(
+            id: SessionKey(
+                providerID: providerID,
+                externalSessionID: externalSessionID
+            ),
+            projectName: "Test Project",
+            workingDirectory: "/tmp/test-project",
+            state: state,
+            attentionReason: needsAttention ? .unknown : nil,
+            terminalContext: nil,
+            createdAt: timestamp,
+            updatedAt: timestamp,
+            waitingSince: needsAttention ? timestamp : nil,
+            lastEventID: nil
+        )
+    }
+
+    func makeEvent(
+        type: AgentEventType,
+        providerID: ProviderID = .codex,
+        externalSessionID: String = "test-session",
+        reason: AttentionReason? = nil,
+        timestamp: Date = Date(timeIntervalSince1970: 1_700_000_100)
+    ) -> AgentEvent {
+        AgentEvent(
+            schemaVersion: 1,
+            id: UUID(),
+            providerID: providerID,
+            type: type,
+            reason: reason,
+            externalSessionID: externalSessionID,
+            projectName: "Test Project",
+            workingDirectory: "/tmp/test-project",
+            terminalContext: nil,
+            timestamp: timestamp
+        )
+    }
 }

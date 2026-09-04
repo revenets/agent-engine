@@ -5,7 +5,7 @@ enum AgentEventType: String, Codable, Sendable {
     case workStarted = "work_started"
     case progress
     case attentionRequired = "attention_required"
-    case approval_reqired = "approval_required"
+    case approvalRequired = "approval_required"
     case turnCompleted = "turn_completed"
     case failed
     case sessionEnded = "session_ended"

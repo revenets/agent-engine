@@ -123,6 +123,22 @@ Do not include DerivedData, user interface state, or `xcuserdata`.
 - The test target runs.
 - `git status` shows only changes you understand.
 
+## If Command-U fails during CodeSign
+
+The app and both test bundles must have a usable Debug signing configuration before XCTest can launch them. `Command CodeSign failed with a nonzero exit code` is only a summary; open the Report navigator with **Command-9**, select the failed test action, expand **CodeSign**, and read the first specific signing error.
+
+If Xcode reports that no Mac Development certificate with a private key exists:
+
+1. Open **Xcode → Settings → Accounts**.
+2. Add or select your Apple ID and development team.
+3. Choose **Manage Certificates…** and create an Apple Development or Mac Development certificate if none is available.
+4. Select the blue AgentEngine project, then the **AgentEngine** target.
+5. In **Signing & Capabilities**, enable **Automatically manage signing** and choose that team.
+6. Repeat the same team selection for **AgentEngineTests** and **AgentEngineUITests**.
+7. Choose **Product → Clean Build Folder** while holding Option, then run **Command-U** again.
+
+A paid Apple Developer Program membership is not required for a personal local build. If you intentionally do not want to use an Apple account, configure every Debug target consistently for local/ad-hoc signing using **Sign to Run Locally** instead of leaving a development team selected without its certificate.
+
 ## What you learned
 
 You learned the basic build-run-test loop. This loop is more important than writing code quickly.
@@ -383,31 +399,94 @@ Approval > Waiting > Failed > Running > Disconnected > Idle
 
 ## Write tests first for the important rules
 
-Delete the generated example performance test. Add helpers for creating events, then write tests such as:
+Open `AgentEngineTests/AgentEngineTests.swift`. Delete the generated `testExample`, `testPerformanceExample`, `setUpWithError`, and `tearDownWithError` methods; none are needed yet.
+
+The `makeSession` and `makeEvent` names below are not XCTest or application APIs. They are small **test fixture factories** that you create yourself. Put them in a `private extension` at the bottom of the test file. Keeping them in the test target prevents production code from acquiring test-only conveniences.
+
+Start with this complete file:
 
 ```swift
-func testTurnCompletedChangesRunningSessionToWaiting() {
-    let running = makeSession(state: .running)
-    let event = makeEvent(type: .turnCompleted)
+import Foundation
+import XCTest
+@testable import AgentEngine
 
-    let result = StateReducer().reduce(running, event: event)
+@MainActor
+final class AgentEngineTests: XCTestCase {
+    func testTurnCompletedChangesRunningSessionToWaiting() {
+        let running = makeSession(state: .running)
+        let event = makeEvent(type: .turnCompleted)
 
-    XCTAssertEqual(result.state, .waiting)
-    XCTAssertEqual(result.waitingSince, event.timestamp)
+        let result = StateReducer().reduce(running, event: event)
+
+        XCTAssertEqual(result.state, .waiting)
+        XCTAssertEqual(result.waitingSince, event.timestamp)
+    }
+
+    func testApprovalHasPriorityOverRunning() {
+        let sessions = [
+            makeSession(state: .running),
+            makeSession(state: .approvalRequired)
+        ]
+
+        XCTAssertEqual(
+            StateAggregator().globalState(for: sessions),
+            .approvalRequired
+        )
+    }
 }
 
-func testApprovalHasPriorityOverRunning() {
-    let sessions = [
-        makeSession(state: .running),
-        makeSession(state: .approvalRequired)
-    ]
+private extension AgentEngineTests {
+    func makeSession(
+        state: AgentSessionState,
+        providerID: ProviderID = .codex,
+        externalSessionID: String = "test-session",
+        timestamp: Date = Date(timeIntervalSince1970: 1_700_000_000)
+    ) -> AgentSession {
+        let needsAttention = state == .waiting || state == .approvalRequired
 
-    XCTAssertEqual(
-        StateAggregator().globalState(for: sessions),
-        .approvalRequired
-    )
+        return AgentSession(
+            id: SessionKey(
+                providerID: providerID,
+                externalSessionID: externalSessionID
+            ),
+            projectName: "Test Project",
+            workingDirectory: "/tmp/test-project",
+            state: state,
+            attentionReason: needsAttention ? .unknown : nil,
+            terminalContext: nil,
+            createdAt: timestamp,
+            updatedAt: timestamp,
+            waitingSince: needsAttention ? timestamp : nil,
+            lastEventID: nil
+        )
+    }
+
+    func makeEvent(
+        type: AgentEventType,
+        providerID: ProviderID = .codex,
+        externalSessionID: String = "test-session",
+        reason: AttentionReason? = nil,
+        timestamp: Date = Date(timeIntervalSince1970: 1_700_000_100)
+    ) -> AgentEvent {
+        AgentEvent(
+            schemaVersion: 1,
+            id: UUID(),
+            providerID: providerID,
+            type: type,
+            reason: reason,
+            externalSessionID: externalSessionID,
+            projectName: "Test Project",
+            workingDirectory: "/tmp/test-project",
+            terminalContext: nil,
+            timestamp: timestamp
+        )
+    }
 }
 ```
+
+`@testable import AgentEngine` lets the test target access the app module's internal types. `@MainActor` matches the current Xcode project's default actor isolation. The fixed dates make failures reproducible; using `Date.now` in a unit-test fixture can make time assertions unpredictable.
+
+When many test files need the same factories, move them into a test-only `TestFixtures.swift` file and include that file in **AgentEngineTests** target membership only.
 
 Add tests for every row of the transition table. Test behavior, not implementation details.
 

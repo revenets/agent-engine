@@ -4,7 +4,7 @@ enum AgentSessionState: String, Codable, Sendable {
     case idle
     case running
     case waiting
-    case approvalRequired = "approvel_required"
+    case approvalRequired = "approval_required"
     case failed
     case disconnected
 }
