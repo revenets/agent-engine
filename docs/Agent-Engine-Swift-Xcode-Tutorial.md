@@ -793,13 +793,104 @@ HStack {
 
 ## Add blinking
 
-Use `TimelineView(.periodic(...))` in the indicator label. Derive whether the symbol is visible from the timeline date:
+`TimelineView` asks SwiftUI to reevaluate part of a view on a schedule. It does not create a blocking loop or mutate the session state. Each scheduled date is converted into an even or odd phase: even phases show the symbol strongly; odd phases dim it.
+
+Replace `IndicatorLabel.swift` with:
+
+```swift
+import Foundation
+import SwiftUI
+
+struct IndicatorLabel: View {
+    let state: AgentSessionState
+
+    @Environment(\.accessibilityReduceMotion) private var reduceMotion
+    @AppStorage("indicator.blinkingEnabled") private var blinkingEnabled = true
+
+    var body: some View {
+        if let interval = activeBlinkInterval {
+            TimelineView(.periodic(from: .now, by: interval)) { context in
+                let phase = Int(
+                    context.date.timeIntervalSinceReferenceDate / interval
+                )
+                indicatorImage(isOn: phase.isMultiple(of: 2))
+            }
+        } else {
+            indicatorImage(isOn: true)
+        }
+    }
+
+    private var activeBlinkInterval: TimeInterval? {
+        guard blinkingEnabled, !reduceMotion else {
+            return nil
+        }
+
+        switch state {
+        case .waiting:
+            return 0.65
+        case .approvalRequired:
+            return 0.30
+        default:
+            return nil
+        }
+    }
+
+    private func indicatorImage(isOn: Bool) -> some View {
+        Image(systemName: symbolName)
+            .opacity(isOn ? 1.0 : 0.2)
+            .accessibilityLabel(accessibilityText)
+    }
+
+    private var symbolName: String {
+        switch state {
+        case .idle:
+            return "circle.dotted"
+        case .running:
+            return "gearshape"
+        case .waiting:
+            return "exclamationmark.triangle"
+        case .approvalRequired:
+            return "exclamationmark.octagon"
+        case .failed:
+            return "xmark.octagon"
+        case .disconnected:
+            return "bolt.slash"
+        }
+    }
+
+    private var accessibilityText: String {
+        "Agent Engine: \(state.rawValue)"
+    }
+}
+```
+
+The intervals mean:
 
 - Waiting interval: `0.65` seconds.
 - Approval interval: `0.30` seconds.
-- Other states: always visible.
+- Other states: no timeline and always visible.
 
-Read `@Environment(\.accessibilityReduceMotion)`. When Reduce Motion is enabled or blinking is disabled, show a static warning symbol.
+`activeBlinkInterval` returns `nil` when blinking is inappropriate. This is better than creating a timer for every state. The off phase uses opacity `0.2` instead of completely hiding the item, so the menu-bar control remains discoverable.
+
+Both `SettingsView` and `IndicatorLabel` must use the exact same `@AppStorage` key:
+
+```swift
+@AppStorage("indicator.blinkingEnabled") private var blinkingEnabled = true
+```
+
+The Swift property name may technically differ, but using the same spelling avoids confusion. Changing the toggle writes to `UserDefaults`; SwiftUI observes the key and redraws the indicator.
+
+`@Environment(\.accessibilityReduceMotion)` reads the system setting from **System Settings → Accessibility → Display → Reduce motion**. When it is enabled, `activeBlinkInterval` returns `nil`, producing a full-strength static warning. Never hide the warning entirely as the accessibility fallback.
+
+To test:
+
+1. Run the app and choose the Debug **Wait** button. The triangle should alternate every 0.65 seconds.
+2. Choose **Approve**. The octagon should alternate every 0.30 seconds.
+3. Choose **Run** or **Fail**. The symbol should remain static.
+4. Open Settings and disable blinking. Waiting and Approval should become static immediately.
+5. Re-enable blinking, then enable macOS Reduce Motion. The warning should remain static even though the app preference allows blinking.
+
+Keep the accessibility label independent of the on/off phase. VoiceOver should announce the semantic state, not repeated animation details.
 
 ## Checkpoint
 

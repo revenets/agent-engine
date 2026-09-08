@@ -9,9 +9,18 @@ import SwiftUI
 
 @main
 struct AgentEngineApp: App {
+    @StateObject private var store = SessionStore()
+    
     var body: some Scene {
-        WindowGroup {
-            ContentView()
+        MenuBarExtra {
+            MenuContentView().environmentObject(store)
+        } label: {
+            IndicatorLabel(state: store.globalState)
+        }
+        .menuBarExtraStyle(.window)
+        
+        Settings {
+            SettingsView()
         }
     }
 }
