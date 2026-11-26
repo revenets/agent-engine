@@ -1,5 +1,7 @@
 # Agent Engine — Implementation and Environment Setup Plan
 
+> **Design revision (2026-11-26):** The floating traffic-light Stoplight is replaced by a floating **agent list widget** (section 3.1). A single aggregate light could not show which of several concurrent agents needs attention. The widget is a rounded rectangle listing every active agent session with its project, provider, and textual status; sessions that need user action show a blinking dot; clicking a row focuses the terminal running that agent. The menu-bar item remains a stable launcher/status control and must not rely on color or animation. Sections that mention a blinking menu-bar icon or a Stoplight are historical.
+
 ## 1. Product goal
 
 Agent Engine is a small native macOS menu-bar application that displays a check-engine indicator whenever a local AI coding agent needs the user's attention.
@@ -20,9 +22,9 @@ Provider discovery, provider connection, and session monitoring are separate con
 2. Agent Engine shows that an agent is working.
 3. The user switches to another application.
 4. Codex completes a turn, asks a question, requests approval, or fails.
-5. The menu-bar check-engine indicator begins blinking.
-6. The user opens the menu to see which session needs attention.
-7. The user opens the relevant terminal or marks the session as handled.
+5. The floating agent list in the top-right corner shows a blinking dot next to that session.
+6. The user clicks the row to jump to the terminal running that agent.
+7. The dot stops blinking; the session returns to Working when the agent resumes, or the user marks it handled from the menu.
 
 ## 2. MVP scope
 
@@ -35,8 +37,9 @@ Provider discovery, provider connection, and session monitoring are separate con
 - Claude Code hooks integration
 - Multiple concurrent agent sessions
 - Idle, working, waiting, approval, failed, and disconnected states
-- Blinking amber check-engine indicator when attention is required
-- Faster or visually stronger indication for approval requests
+- A stable monochrome menu-bar icon (no animation or color dependency)
+- A floating agent list widget showing every active session and its status
+- A blinking dot on each session that needs user action, until the user opens it
 - Session list containing project, provider, state, and waiting duration
 - Open terminal/application action
 - Mark-as-handled action
@@ -61,14 +64,17 @@ Provider discovery, provider connection, and session monitoring are separate con
 
 ## 3. State and interface design
 
-| State | Indicator | Meaning |
+| Session state | Widget row | Meaning |
 | --- | --- | --- |
-| Idle | Dim gray engine | No active sessions |
-| Running | Static green engine | At least one agent is working |
-| Waiting | Blinking amber engine | A turn completed or the agent asked a question |
-| Approval | Faster amber/red blink | The agent needs explicit permission |
-| Failed | Static red engine | An agent or integration failed |
-| Disconnected | Gray engine with warning marker | A previously active session stopped reporting |
+| Idle | "Idle", no dot | Session known, nothing happening |
+| Running | "Working", no dot | The agent is working |
+| Completed | "Done", steady green dot | The agent finished its turn (`Stop` hook); nothing is blocked |
+| Waiting | "Waiting for you", blinking orange dot | The agent asked a question and is blocked on the answer |
+| Approval | "Needs approval", blinking orange dot | The agent is blocked on a permission prompt |
+| Failed | "Failed", blinking red dot | The agent stopped with an error |
+| Disconnected | "Disconnected", no dot | No events for longer than the expiration period |
+
+Ended sessions are removed from the widget and menu. The menu-bar icon is a stable monochrome symbol in every state.
 
 Global state priority:
 
@@ -77,6 +83,18 @@ Approval > Waiting > Failed > Running > Idle
 ```
 
 If one session is running and another is waiting, the menu-bar indicator must show `Waiting`.
+
+### 3.1 Floating agent list widget
+
+Implement the widget as a borderless, non-activating, always-on-top `NSPanel` (`SessionWidgetController`) hosting a SwiftUI `SessionWidgetView`. It is pinned to the top-right of the visible frame, re-pinned when its height changes or screens change, and uses `level = .floating`. It never becomes key or steals focus when status changes. The panel observes `SessionStore` directly, not through the menu-bar label.
+
+Layout: one rounded rectangle (material background) with one row per session, in creation order so rows do not jump when states change. Each row shows the provider icon (template image so it adapts to light/dark), the project name, and `Provider · Status` text.
+
+Attention: sessions whose state is `waiting`, `approvalRequired`, or `failed` (`AgentSession.needsAction`) show a dot at the trailing edge — orange for waiting/approval, red for failed. The dot blinks until the user opens that session, then stays steady until the session's next event (`AgentSession.isAcknowledged`, reset by the reducer on every event). With Reduce Motion the dot is steady. Color is never the only signal; the status text always says what is needed.
+
+Navigation: clicking a row calls `SessionFocusService`, which activates the terminal/editor from the event's `terminal.application` bundle ID when it is in the internal allowlist (Terminal, iTerm2, VS Code, Cursor, Warp, Ghostty), and otherwise opens the working directory. Selecting the exact tab or window by TTY is a later step that needs Automation permission (section 13).
+
+The panel is hidden when there are no sessions or when the user turns it off in Settings (`widget.visible`). The menu-bar item remains available as the fallback.
 
 Suggested menu content:
 
@@ -693,27 +711,26 @@ Do not clear the session permanently merely because Terminal became active; the 
 
 ## 12. Indicator implementation
 
-Use monochrome template vector assets suitable for both light and dark menu bars:
+### 12.1 Stable menu-bar control
 
-- `engine-idle`
-- `engine-running`
-- `engine-warning-on`
-- `engine-warning-off`
-- `engine-failed`
+Use one monochrome template image (or an SF Symbol) suitable for both light and dark menu bars. The menu-bar label is intentionally static: it opens the menu and provides a reliable fallback when the floating widget is hidden. Do not animate it, tint it, or use it as the source of truth for the colored status.
 
-Recommended timing:
+### 12.2 Attention dot animation
 
-- Waiting: 650 ms on, 650 ms off
-- Approval: 300 ms on, 300 ms off
-- Failure: static red or system warning treatment
-- Running: static green; avoid continuous animation in the MVP
+The only animation in the app is the per-row attention dot in the floating agent list (section 3.1):
+
+- The dot fades between full and 20% opacity every 650 ms, with a 300 ms ease, while the session needs action and has not been acknowledged.
+- Opening the session (clicking the row or **Open** in the menu) acknowledges it: the dot stays visible but stops blinking.
+- Any new event for the session clears the acknowledgment, so a new question or failure blinks again.
+- Rows that are working, idle, or disconnected have no dot and no animation.
+
+The blink loop lives in the row's dot view and is cancelled automatically when the row disappears or stops needing action.
 
 Accessibility requirements:
 
-- Respect Reduce Motion.
-- Use a static warning symbol and badge when motion is reduced.
-- Allow blinking to be disabled.
-- Do not communicate state through color alone.
+- Respect Reduce Motion: show a steady dot.
+- Do not communicate state through color alone: every row includes status text and an accessibility label.
+- Allow the widget to be hidden; never remove the menu fallback.
 - Provide descriptive text inside the menu.
 
 Use an original generic engine-warning vector rather than tracing a manufacturer-specific dashboard symbol.
@@ -863,7 +880,7 @@ Deliverables:
 
 - Menu-bar-only SwiftUI application
 - Mock idle, running, waiting, approval, and failure states
-- Blinking indicator
+- Floating agent list widget with per-session attention dots
 - Session menu
 - Basic settings window
 - Light/dark appearance verification
@@ -1002,7 +1019,7 @@ Deliverables:
 Acceptance criteria:
 
 - `Open` activates the intended application or safe fallback
-- `Mark handled` stops blinking immediately
+- Opening a session stops its dot blinking immediately; `Mark handled` clears the attention state
 - One native notification per unique event
 - Quiet hours and preferences are respected
 
@@ -1190,7 +1207,7 @@ The MVP is complete when:
 4. The user can connect Codex, Claude Code, or both.
 5. The user starts a supported CLI in a project.
 6. The user can switch to another application while the agent works.
-7. A completion or waiting hook starts the check-engine animation.
+7. A completion or waiting hook makes that session's dot blink in the floating agent list.
 8. A supported permission hook produces the stronger Approval indication.
 9. The menu identifies the provider and project needing attention.
 10. Clicking the session opens the relevant terminal or safe fallback.

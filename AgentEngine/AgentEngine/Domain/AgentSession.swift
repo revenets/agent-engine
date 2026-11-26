@@ -23,4 +23,7 @@ struct AgentSession: Identifiable, Codable, Equatable, Sendable {
     var updatedAt: Date
     var waitingSince: Date?
     var lastEventID: UUID?
+    var isAcknowledged = false
+
+    var needsAction: Bool { state.needsAction }
 }

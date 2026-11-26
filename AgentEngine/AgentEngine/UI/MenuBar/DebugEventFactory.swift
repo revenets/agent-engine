@@ -8,9 +8,16 @@
 import Foundation
 
 extension AgentEvent {
-    static func mock(type: AgentEventType, providerID: ProviderID = .codex, sessionID: String = "demo-session") -> AgentEvent {
-        AgentEvent(
-            schemaVersion: 1, id: UUID(), providerID: providerID, type: type, reason: type == .approvalRequired ? .approval : .turnCompleted, externalSessionID: sessionID, projectName: "Demo project", workingDirectory: nil, terminalContext: nil, timestamp: .now
+    static func mock(type: AgentEventType, providerID: ProviderID = .codex, sessionID: String = "demo-session", projectName: String = "Demo project", terminalBundleID: String = "com.apple.Terminal") -> AgentEvent {
+        let reason: AttentionReason? = switch type {
+        case .attentionRequired: .question
+        case .approvalRequired: .approval
+        case .turnCompleted: .turnCompleted
+        case .failed: .error
+        default: nil
+        }
+        return AgentEvent(
+            schemaVersion: 1, id: UUID(), providerID: providerID, type: type, reason: reason, externalSessionID: sessionID, projectName: projectName, workingDirectory: nil, terminalContext: TerminalContext(applicationBundleID: terminalBundleID, tty: nil), timestamp: .now
         )
     }
 }

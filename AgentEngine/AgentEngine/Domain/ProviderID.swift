@@ -1,6 +1,6 @@
 import Foundation
 
-struct ProviderID: RawRepresentable, Codable, Hashable, Sendable {
+nonisolated struct ProviderID: RawRepresentable, Codable, Hashable, Sendable {
     let rawValue: String
     
     init(rawValue: String) {

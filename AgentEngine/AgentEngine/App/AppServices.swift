@@ -1,0 +1,43 @@
+import AppKit
+
+@MainActor
+final class AppServices {
+    static let uiTestingArgument = "-AgentEngineUITesting"
+
+    let store: SessionStore
+    private var widget: SessionWidgetController?
+    private var watcher: EventInboxWatcher?
+    private var expiryTimer: Timer?
+    private var terminationObserver: NSObjectProtocol?
+
+    init() {
+        // Unit tests host the app; UI tests launch it with this argument. Neither may touch real files.
+        let isRunningTests = ProcessInfo.processInfo.environment["XCTestConfigurationFilePath"] != nil
+            || CommandLine.arguments.contains(Self.uiTestingArgument)
+        store = SessionStore(persistence: isRunningTests ? nil : SessionPersistence())
+        guard !isRunningTests else { return }
+
+        for configurator in [HookConfigurator.claude(), .codex()] where configurator.status() == .outdated {
+            do {
+                try configurator.connect()
+            } catch {
+                NSLog("Agent Engine: failed to update \(configurator.providerID.rawValue) hooks: \(error)")
+            }
+        }
+
+        widget = SessionWidgetController(store: store)
+        watcher = EventInboxWatcher(inbox: EventInbox()) { [store] event in store.receive(event) }
+        watcher?.start()
+
+        terminationObserver = NotificationCenter.default.addObserver(
+            forName: NSApplication.willTerminateNotification, object: nil, queue: .main
+        ) { [store] _ in
+            MainActor.assumeIsolated { store.saveNow() }
+        }
+
+        store.expireStaleSessions()
+        expiryTimer = Timer.scheduledTimer(withTimeInterval: 60, repeats: true) { [store] _ in
+            MainActor.assumeIsolated { store.expireStaleSessions() }
+        }
+    }
+}

@@ -8,13 +8,9 @@
 import Foundation
 
 struct StateReducer {
-    func reduce(_ existing: AgentSession?, event: AgentEvent) ->
-    AgentSession {
-        let key = SessionKey( providerID: event.providerID, externalSessionID: event.externalSessionID)
-        
-        
+    func reduce(_ existing: AgentSession?, event: AgentEvent) -> AgentSession {
         var session = existing ?? AgentSession(
-            id: key,
+            id: SessionKey(providerID: event.providerID, externalSessionID: event.externalSessionID),
             projectName: event.projectName,
             workingDirectory: event.workingDirectory,
             state: .idle,
@@ -31,6 +27,7 @@ struct StateReducer {
         session.terminalContext = event.terminalContext
         session.updatedAt = event.timestamp
         session.lastEventID = event.id
+        let previousState = session.state
         
         switch event.type {
         case .sessionStarted:
@@ -39,9 +36,23 @@ struct StateReducer {
             session.state = .running
             session.attentionReason = nil
             session.waitingSince = nil
-        case .attentionRequired, .turnCompleted:
+        case .subagentProgress:
+            if session.state == .approvalRequired {
+                session.state = .running
+                session.attentionReason = nil
+                session.waitingSince = nil
+            }
+        case .agentIdle:
+            if session.state == .running || session.state == .disconnected {
+                session.state = .idle
+            }
+        case .attentionRequired:
             session.state = .waiting
             session.attentionReason = event.reason ?? .unknown
+            session.waitingSince = event.timestamp
+        case .turnCompleted:
+            session.state = .completed
+            session.attentionReason = .turnCompleted
             session.waitingSince = event.timestamp
         case .approvalRequired:
             session.state = .approvalRequired
@@ -55,6 +66,11 @@ struct StateReducer {
             session.state = .idle
             session.attentionReason = nil
             session.waitingSince = nil
+        }
+        
+        let isNewAlert = [.attentionRequired, .approvalRequired, .failed].contains(event.type)
+        if session.state != previousState || isNewAlert {
+            session.isAcknowledged = false
         }
         
         return session

@@ -20,14 +20,27 @@ final class AgentEngineTests: XCTestCase {
         // Put teardown code here. This method is called after the invocation of each test method in the class.
     }
 
-    func testTurnCompletedChangesRunningSessionToWaiting() {
+    func testTurnCompletedChangesRunningSessionToCompleted() {
         let running = makeSession(state: .running)
         let event = makeEvent(type: .turnCompleted)
 
         let result = StateReducer().reduce(running, event: event)
 
-        XCTAssertEqual(result.state, .waiting)
+        XCTAssertEqual(result.state, .completed)
+        XCTAssertFalse(result.needsAction)
         XCTAssertEqual(result.waitingSince, event.timestamp)
+    }
+
+    func testOpeningCompletedSessionClearsItAndWorkResumes() {
+        let store = SessionStore()
+        let done = makeEvent(type: .turnCompleted, timestamp: Date(timeIntervalSince1970: 1_700_000_100))
+        store.receive(done)
+        store.acknowledge(done.sessionKey)
+        XCTAssertEqual(store.sessions[done.sessionKey]?.state, .idle)
+        XCTAssertNil(store.sessions[done.sessionKey]?.attentionReason)
+
+        store.receive(makeEvent(type: .workStarted, timestamp: .now.addingTimeInterval(1)))
+        XCTAssertEqual(store.sessions[done.sessionKey]?.state, .running)
     }
 
     func testApprovalHasPriorityOverRunning() {
@@ -40,6 +53,180 @@ final class AgentEngineTests: XCTestCase {
             StateAggregator().globalState(for: sessions),
             .approvalRequired
         )
+    }
+
+    func testReducerCreatesNewSessionFromEvent() {
+        let event = makeEvent(type: .sessionStarted)
+        let result = StateReducer().reduce(nil, event: event)
+
+        XCTAssertEqual(result.id, SessionKey(providerID: .codex, externalSessionID: "test-session"))
+        XCTAssertEqual(result.state, .idle)
+        XCTAssertEqual(result.projectName, event.projectName)
+        XCTAssertEqual(result.createdAt, event.timestamp)
+    }
+
+    func testWorkStartedAndProgressClearWaitingMetadata() {
+        let waiting = makeSession(state: .waiting)
+
+        for type in [AgentEventType.workStarted, .progress] {
+            let result = StateReducer().reduce(waiting, event: makeEvent(type: type))
+            XCTAssertEqual(result.state, .running)
+            XCTAssertNil(result.attentionReason)
+            XCTAssertNil(result.waitingSince)
+        }
+    }
+
+    func testAttentionRequiredUsesReasonAndTimestamp() {
+        let event = makeEvent(type: .attentionRequired, reason: .question)
+        let result = StateReducer().reduce(nil, event: event)
+
+        XCTAssertEqual(result.state, .waiting)
+        XCTAssertEqual(result.attentionReason, .question)
+        XCTAssertEqual(result.waitingSince, event.timestamp)
+    }
+
+    func testApprovalSetsApprovalReason() {
+        let result = StateReducer().reduce(nil, event: makeEvent(type: .approvalRequired))
+
+        XCTAssertEqual(result.state, .approvalRequired)
+        XCTAssertEqual(result.attentionReason, .approval)
+        XCTAssertNotNil(result.waitingSince)
+    }
+
+    func testFailureClearsWaitingTimestamp() {
+        let result = StateReducer().reduce(makeSession(state: .waiting), event: makeEvent(type: .failed))
+
+        XCTAssertEqual(result.state, .failed)
+        XCTAssertEqual(result.attentionReason, .error)
+        XCTAssertNil(result.waitingSince)
+    }
+
+    func testHandledAndSessionEndedReturnToIdle() {
+        for type in [AgentEventType.handled, .sessionEnded] {
+            let result = StateReducer().reduce(makeSession(state: .running), event: makeEvent(type: type))
+            XCTAssertEqual(result.state, .idle)
+            XCTAssertNil(result.attentionReason)
+            XCTAssertNil(result.waitingSince)
+        }
+    }
+
+    func testAgentIdleOnlyStopsRunningSessions() {
+        let reducer = StateReducer()
+        XCTAssertEqual(reducer.reduce(makeSession(state: .running), event: makeEvent(type: .agentIdle)).state, .idle)
+        for state in [AgentSessionState.completed, .waiting, .approvalRequired, .failed] {
+            XCTAssertEqual(reducer.reduce(makeSession(state: state), event: makeEvent(type: .agentIdle)).state, state)
+        }
+    }
+
+    func testSubagentProgressOnlyClearsApproval() {
+        let reducer = StateReducer()
+        XCTAssertEqual(reducer.reduce(makeSession(state: .approvalRequired), event: makeEvent(type: .subagentProgress)).state, .running)
+        for state in [AgentSessionState.completed, .waiting, .idle] {
+            XCTAssertEqual(reducer.reduce(makeSession(state: state), event: makeEvent(type: .subagentProgress)).state, state)
+        }
+    }
+
+    func testAcknowledgementSurvivesEventsThatDoNotChangeState() {
+        let store = SessionStore()
+        let event = makeEvent(type: .attentionRequired, timestamp: Date(timeIntervalSince1970: 1_700_000_100))
+        store.receive(event)
+        store.acknowledge(event.sessionKey)
+
+        store.receive(makeEvent(type: .subagentProgress, timestamp: Date(timeIntervalSince1970: 1_700_000_200)))
+        XCTAssertEqual(store.sessions[event.sessionKey]?.isAcknowledged, true)
+    }
+
+    func testAggregatorPriorityCoversAllStates() {
+        let states: [(AgentSessionState, AgentSessionState)] = [
+            (.approvalRequired, .waiting), (.waiting, .failed), (.failed, .running),
+            (.running, .completed), (.completed, .disconnected), (.disconnected, .idle)
+        ]
+        for (higher, lower) in states {
+            XCTAssertEqual(StateAggregator().globalState(for: [makeSession(state: lower), makeSession(state: higher)]), higher)
+        }
+    }
+
+    func testStoreAppliesEachEventIDOnlyOnce() {
+        let store = SessionStore()
+        let event = makeEvent(type: .workStarted)
+        store.receive(event)
+        store.receive(event)
+
+        XCTAssertEqual(store.sessions.count, 1)
+        XCTAssertEqual(store.sessions.values.first?.lastEventID, event.id)
+    }
+
+    func testStoreRejectsOlderEvents() {
+        let store = SessionStore()
+        let newer = makeEvent(type: .workStarted, timestamp: Date(timeIntervalSince1970: 1_700_000_200))
+        let older = makeEvent(type: .failed, timestamp: Date(timeIntervalSince1970: 1_700_000_100))
+        store.receive(newer)
+        store.receive(older)
+
+        XCTAssertEqual(store.sessions.values.first?.state, .running)
+    }
+
+    func testStoreKeepsProvidersSeparate() {
+        let store = SessionStore()
+        store.receive(makeEvent(type: .workStarted, providerID: .codex))
+        store.receive(makeEvent(type: .workStarted, providerID: .claude))
+
+        XCTAssertEqual(store.sessions.count, 2)
+        XCTAssertEqual(Set(store.sessions.keys.map(\.providerID)), [.claude, .codex])
+    }
+
+    func testStoreMarkHandledClearsAttention() {
+        let store = SessionStore()
+        let event = makeEvent(type: .approvalRequired)
+        store.receive(event)
+        store.markHandled(event.sessionKey)
+
+        XCTAssertEqual(store.sessions[event.sessionKey]?.state, .idle)
+        XCTAssertEqual(store.sessions[event.sessionKey]?.needsAction, false)
+    }
+
+    func testSessionEndedRemovesSessionAndRejectsLateEvents() {
+        let store = SessionStore()
+        store.receive(makeEvent(type: .workStarted, timestamp: Date(timeIntervalSince1970: 1_700_000_100)))
+        store.receive(makeEvent(type: .sessionEnded, timestamp: Date(timeIntervalSince1970: 1_700_000_200)))
+        XCTAssertTrue(store.sessions.isEmpty)
+
+        store.receive(makeEvent(type: .attentionRequired, timestamp: Date(timeIntervalSince1970: 1_700_000_150)))
+        XCTAssertTrue(store.sessions.isEmpty)
+
+        store.receive(makeEvent(type: .workStarted, timestamp: Date(timeIntervalSince1970: 1_700_000_300)))
+        XCTAssertEqual(store.sessions.count, 1)
+    }
+
+    func testAcknowledgeSilencesUntilNextEvent() {
+        let store = SessionStore()
+        let event = makeEvent(type: .attentionRequired, timestamp: Date(timeIntervalSince1970: 1_700_000_100))
+        store.receive(event)
+        store.acknowledge(event.sessionKey)
+
+        XCTAssertEqual(store.sessions[event.sessionKey]?.isAcknowledged, true)
+        XCTAssertEqual(store.sessions[event.sessionKey]?.state, .waiting)
+
+        store.receive(makeEvent(type: .approvalRequired, timestamp: Date(timeIntervalSince1970: 1_700_000_200)))
+        XCTAssertEqual(store.sessions[event.sessionKey]?.isAcknowledged, false)
+    }
+
+    func testAcknowledgeIgnoresSessionsThatDoNotNeedAction() {
+        let store = SessionStore()
+        let event = makeEvent(type: .workStarted)
+        store.receive(event)
+        store.acknowledge(event.sessionKey)
+
+        XCTAssertEqual(store.sessions[event.sessionKey]?.isAcknowledged, false)
+    }
+
+    func testSortedSessionsKeepCreationOrder() {
+        let store = SessionStore()
+        store.receive(makeEvent(type: .workStarted, providerID: .codex, timestamp: Date(timeIntervalSince1970: 1_700_000_100)))
+        store.receive(makeEvent(type: .workStarted, providerID: .claude, timestamp: Date(timeIntervalSince1970: 1_700_000_200)))
+        store.receive(makeEvent(type: .attentionRequired, providerID: .codex, timestamp: Date(timeIntervalSince1970: 1_700_000_300)))
+
+        XCTAssertEqual(store.sortedSessions.map(\.id.providerID), [.codex, .claude])
     }
 
 }
@@ -75,11 +262,12 @@ private extension AgentEngineTests {
         providerID: ProviderID = .codex,
         externalSessionID: String = "test-session",
         reason: AttentionReason? = nil,
-        timestamp: Date = Date(timeIntervalSince1970: 1_700_000_100)
+        timestamp: Date = Date(timeIntervalSince1970: 1_700_000_100),
+        id: UUID = UUID()
     ) -> AgentEvent {
         AgentEvent(
             schemaVersion: 1,
-            id: UUID(),
+            id: id,
             providerID: providerID,
             type: type,
             reason: reason,
@@ -89,5 +277,11 @@ private extension AgentEngineTests {
             terminalContext: nil,
             timestamp: timestamp
         )
+    }
+}
+
+private extension AgentEvent {
+    var sessionKey: SessionKey {
+        SessionKey(providerID: providerID, externalSessionID: externalSessionID)
     }
 }

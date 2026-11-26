@@ -2,6 +2,8 @@
 
 ## A practical Swift and Xcode tutorial for a native macOS menu-bar app
 
+> **Current design revision:** Keep the menu-bar icon and menu static. Do not implement blinking or color in `IndicatorLabel`; attention feedback belongs to the floating agent list widget (Milestone 4A), which lists every session and shows a blinking dot on the ones that need you. The earlier traffic-light Stoplight design and the “Add blinking” section are historical—skip them.
+
 This tutorial turns the Agent Engine implementation plan into a learning path. You will build the application yourself in small working slices. Each slice introduces only a few Swift or macOS concepts, ends with a testable result, and should be committed before you continue.
 
 The tutorial assumes you are learning Swift and Xcode. Do not try to type the entire application before running it. Build, run, inspect, and test after every small change.
@@ -517,6 +519,19 @@ import Foundation
 @MainActor
 final class SessionStore: ObservableObject {
     @Published private(set) var sessions: [SessionKey: AgentSession] = [:]
+    @Published private(set) var indicatorTick = Date()
+
+    private var indicatorTimer: Timer?
+
+    init() {
+        indicatorTimer = Timer.scheduledTimer(withTimeInterval: 0.1, repeats: true) { [weak self] _ in
+            self?.indicatorTick = Date()
+        }
+    }
+
+    deinit {
+        indicatorTimer?.invalidate()
+    }
 
     private var acceptedEventIDs = Set<UUID>()
     private let reducer = StateReducer()
@@ -791,9 +806,45 @@ HStack {
 #endif
 ```
 
-## Add blinking
+## Milestone 4A — Add the floating agent list widget (current design)
 
-`TimelineView` asks SwiftUI to reevaluate part of a view on a schedule. It does not create a blocking loop or mutate the session state. Each scheduled date is converted into an even or odd phase: even phases show the symbol strongly; odd phases dim it.
+The menu-bar label is deliberately static. A menu-bar extra may recreate its label view, so it is not a dependable animation surface. Build the always-visible surface as a separate borderless `NSPanel` that lists every agent session, so several concurrent agents stay distinguishable.
+
+### 1. Extend the session model
+
+In `AgentSession.swift`, add a flag for "the user has seen this" and a helper for states that need the user:
+
+```swift
+var isAcknowledged = false
+
+var needsAction: Bool {
+    state == .waiting || state == .approvalRequired || state == .failed
+}
+```
+
+In `StateReducer`, set `session.isAcknowledged = false` for every event so a new question blinks again. In `SessionStore`, add `acknowledge(_:)`, remove a session when `session_ended` arrives (remember its end time so late events cannot resurrect it), and sort sessions by `createdAt` so rows do not jump around.
+
+### 2. Create `SessionFocusService.swift`
+
+The service activates the terminal named by the event's bundle ID, but only if it is in an internal allowlist—event payloads are untrusted. If the app is unknown or not installed, it opens the working directory instead. Use `NSRunningApplication.runningApplications(withBundleIdentifier:)` and `activate()`, or `NSWorkspace.openApplication(at:configuration:)` when the app is not running.
+
+### 3. Create `SessionWidgetController.swift`
+
+The controller owns a `.borderless, .nonactivatingPanel` `NSPanel` at `.floating` level. Host `SessionWidgetView` in an `NSHostingController` with `sizingOptions = [.preferredContentSize]` so the panel grows and shrinks with the list. Because AppKit keeps the bottom-left origin when a window resizes, observe `NSWindow.didResizeNotification` and re-pin the panel to the top-right of `screen.visibleFrame`.
+
+Create the controller once in `AgentEngineApp.init()` and pass it the store. Inside, combine `store.$sessions` with the `widget.visible` user default to show the panel only when there are sessions and the user has not hidden it. This avoids wiring updates through the menu-bar label.
+
+### 4. Create `SessionWidgetView.swift`
+
+Create it in `UI/Widget`. A `VStack` of rows inside a `RoundedRectangle` with `.regularMaterial`. Each row is a plain `Button` showing the provider icon (template image), the project name, and `Provider · Status`. When `session.needsAction`, add a small trailing dot: orange for waiting/approval, red for failed. The dot blinks with a `.task(id:)` loop that toggles opacity every 650 ms, and stays steady when the session is acknowledged or Reduce Motion is on. Clicking a row calls the focus service and `store.acknowledge(session.id)`.
+
+### 5. Test the widget
+
+Run the app and use the Codex and Claude debug rows in the menu. Start both, then send **Wait** to one and **Fail** to the other: two rows appear, each with its own dot. Click a row: its terminal comes to the front and the dot stops blinking. Send **Run** to it and the dot disappears; **End** removes the row, and the panel hides when no sessions remain. Confirm the menu-bar symbol never animates, then enable Reduce Motion and repeat.
+
+## Add blinking (historical menu-bar experiment — skip)
+
+Keep the animation clock in `SessionStore`, which lives for the lifetime of the app. This avoids relying on local `@State` in a `MenuBarExtra` label, which can be recreated by SwiftUI.
 
 Replace `IndicatorLabel.swift` with:
 
@@ -803,41 +854,36 @@ import SwiftUI
 
 struct IndicatorLabel: View {
     let state: AgentSessionState
+    let tick: Date
 
     @Environment(\.accessibilityReduceMotion) private var reduceMotion
     @AppStorage("indicator.blinkingEnabled") private var blinkingEnabled = true
-
     var body: some View {
-        if let interval = activeBlinkInterval {
-            TimelineView(.periodic(from: .now, by: interval)) { context in
-                let phase = Int(
-                    context.date.timeIntervalSinceReferenceDate / interval
-                )
-                indicatorImage(isOn: phase.isMultiple(of: 2))
-            }
-        } else {
-            indicatorImage(isOn: true)
-        }
+        indicatorImage.opacity(opacity(at: tick))
     }
 
-    private var activeBlinkInterval: TimeInterval? {
-        guard blinkingEnabled, !reduceMotion else {
-            return nil
-        }
-
+    private var blinkInterval: TimeInterval {
         switch state {
-        case .waiting:
-            return 0.65
-        case .approvalRequired:
-            return 0.30
-        default:
-            return nil
+        case .waiting: return 0.65
+        case .approvalRequired: return 0.30
+        default: return 0
         }
     }
 
-    private func indicatorImage(isOn: Bool) -> some View {
+    private var shouldBlink: Bool {
+        blinkingEnabled && !reduceMotion && blinkInterval > 0
+    }
+
+    private func opacity(at date: Date) -> Double {
+        guard shouldBlink else { return 1.0 }
+        let cycle = blinkInterval * 2
+        let phase = date.timeIntervalSinceReferenceDate.truncatingRemainder(dividingBy: cycle)
+        let normalized = phase < blinkInterval ? phase / blinkInterval : (cycle - phase) / blinkInterval
+        return 0.2 + (0.8 * normalized)
+    }
+
+    private var indicatorImage: some View {
         Image(systemName: symbolName)
-            .opacity(isOn ? 1.0 : 0.2)
             .accessibilityLabel(accessibilityText)
     }
 
@@ -868,9 +914,9 @@ The intervals mean:
 
 - Waiting interval: `0.65` seconds.
 - Approval interval: `0.30` seconds.
-- Other states: no timeline and always visible.
+- Other states: no task and always visible.
 
-`activeBlinkInterval` returns `nil` when blinking is inappropriate. This is better than creating a timer for every state. The off phase uses opacity `0.2` instead of completely hiding the item, so the menu-bar control remains discoverable.
+`SessionStore` publishes a clock tick every `0.1` seconds. The label derives a smooth opacity from the tick and the state interval. The off phase uses opacity `0.2` instead of completely hiding the item, so the menu-bar control remains discoverable.
 
 Both `SettingsView` and `IndicatorLabel` must use the exact same `@AppStorage` key:
 

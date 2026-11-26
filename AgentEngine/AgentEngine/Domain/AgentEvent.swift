@@ -4,6 +4,10 @@ enum AgentEventType: String, Codable, Sendable {
     case sessionStarted = "session_started"
     case workStarted = "work_started"
     case progress
+    /// Tool activity inside a subagent; the main agent may already have finished its turn.
+    case subagentProgress = "subagent_progress"
+    /// The agent sat idle at its prompt; used to recover from interrupts that send no event.
+    case agentIdle = "agent_idle"
     case attentionRequired = "attention_required"
     case approvalRequired = "approval_required"
     case turnCompleted = "turn_completed"
@@ -15,6 +19,8 @@ enum AgentEventType: String, Codable, Sendable {
 struct TerminalContext: Codable, Equatable, Sendable {
     var applicationBundleID: String?
     var tty: String?
+    /// The agent's ancestor processes, nearest first; one of them is the terminal's shell.
+    var processIDs: [Int32]?
 }
 
 struct AgentEvent: Codable, Identifiable, Sendable {

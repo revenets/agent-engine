@@ -15,10 +15,11 @@ struct StateAggregator {
         switch state {
         case .idle: 0
         case .disconnected: 1
-        case .running: 2
-        case .failed: 3
-        case .waiting: 4
-        case .approvalRequired: 5
+        case .completed: 2
+        case .running: 3
+        case .failed: 4
+        case .waiting: 5
+        case .approvalRequired: 6
         }
     }
 }
