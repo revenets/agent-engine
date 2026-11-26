@@ -6,12 +6,9 @@ struct SessionWidgetView: View {
     @EnvironmentObject private var store: SessionStore
     @EnvironmentObject private var usage: UsageStore
     @AppStorage(SessionWidgetController.scaleKey) private var scale = 1.0
-    @State private var isHovered = false
     let onSelect: (AgentSession) -> Void
     let onDragChanged: () -> Void
     let onDragEnded: () -> Void
-    let onResizeChanged: () -> Void
-    let onResizeEnded: () -> Void
 
     var body: some View {
         let scale = CGFloat(self.scale)
@@ -32,39 +29,11 @@ struct SessionWidgetView: View {
             RoundedRectangle(cornerRadius: 14 * scale, style: .continuous)
                 .strokeBorder(.white.opacity(0.12))
         }
-        .overlay(alignment: .bottomTrailing) {
-            ResizeGrip()
-                .opacity(isHovered ? 1 : 0)
-                .gesture(
-                    DragGesture(minimumDistance: 1)
-                        .onChanged { _ in onResizeChanged() }
-                        .onEnded { _ in onResizeEnded() }
-                )
-        }
-        .onHover { isHovered = $0 }
         .simultaneousGesture(
             DragGesture(minimumDistance: 3)
                 .onChanged { _ in onDragChanged() }
                 .onEnded { _ in onDragEnded() }
         )
-    }
-}
-
-private struct ResizeGrip: View {
-    var body: some View {
-        Canvas { context, size in
-            for inset in [3.0, 7.0] {
-                var line = Path()
-                line.move(to: CGPoint(x: size.width - 3, y: inset))
-                line.addLine(to: CGPoint(x: inset, y: size.height - 3))
-                context.stroke(line, with: .color(.secondary), style: StrokeStyle(lineWidth: 1.2, lineCap: .round))
-            }
-        }
-        .frame(width: 14, height: 14)
-        .padding(4)
-        .contentShape(Rectangle())
-        .help("Drag to resize")
-        .accessibilityHidden(true)
     }
 }
 

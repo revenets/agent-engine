@@ -14,17 +14,26 @@ final class SessionWidgetController {
     private let store: SessionStore
     private let focusService = SessionFocusService()
     private let panel: NSPanel
+    private let hosting: NSHostingController<AnyView>
     private var cancellables = Set<AnyCancellable>()
     private var dragStart: (mouse: CGPoint, origin: CGPoint)?
-    private var resizeStart: (mouseX: CGFloat, width: CGFloat, scale: Double, topLeft: CGPoint)?
     private var isDragging = false
+    /// `anchor` is the corner opposite the dragged edges, kept fixed while the widget scales.
+    private var resizeStart: (size: CGSize, scale: Double, anchor: CGPoint, edges: EdgeResizeView.Edges)?
+
+    private var scale: Double {
+        get { UserDefaults.standard.object(forKey: Self.scaleKey) as? Double ?? 1 }
+        set { UserDefaults.standard.set(min(max(newValue, Self.scaleRange.lowerBound), Self.scaleRange.upperBound), forKey: Self.scaleKey) }
+    }
 
     init(store: SessionStore, usage: UsageStore) {
         self.store = store
         UserDefaults.standard.register(defaults: [Self.visibilityKey: true])
 
-        panel = NSPanel(contentRect: .zero, styleMask: [.borderless, .nonactivatingPanel], backing: .buffered, defer: true)
+        panel = NSPanel(contentRect: .zero, styleMask: [.borderless, .nonactivatingPanel],
+                        backing: .buffered, defer: true)
         panel.level = .floating
+        panel.acceptsMouseMovedEvents = true
         panel.isOpaque = false
         panel.backgroundColor = .clear
         panel.hasShadow = true
@@ -32,25 +41,37 @@ final class SessionWidgetController {
         panel.becomesKeyOnlyIfNeeded = true
         panel.collectionBehavior = [.canJoinAllSpaces, .fullScreenAuxiliary]
 
-        let root = SessionWidgetView(
-            onSelect: { [weak self] session in self?.select(session) },
-            onDragChanged: { [weak self] in self?.dragChanged() },
-            onDragEnded: { [weak self] in self?.dragEnded() },
-            onResizeChanged: { [weak self] in self?.resizeChanged() },
-            onResizeEnded: { [weak self] in self?.resizeEnded() }
+        // The real view captures `self`, so it's installed once all properties are set.
+        hosting = NSHostingController(rootView: AnyView(EmptyView()))
+        hosting.rootView = AnyView(
+            SessionWidgetView(
+                onSelect: { [weak self] session in self?.select(session) },
+                onDragChanged: { [weak self] in self?.dragChanged() },
+                onDragEnded: { [weak self] in self?.dragEnded() }
+            )
+            .environmentObject(store)
+            .environmentObject(usage)
         )
-        .environmentObject(store)
-        .environmentObject(usage)
-        let hosting = NSHostingController(rootView: AnyView(root))
         hosting.sizingOptions = [.preferredContentSize]
         panel.contentViewController = hosting
 
-        NotificationCenter.default.publisher(for: NSWindow.didResizeNotification, object: panel)
-            .merge(with: NotificationCenter.default.publisher(for: NSApplication.didChangeScreenParametersNotification))
+        BackgroundCursor.enable()
+        let edges = EdgeResizeView(frame: hosting.view.bounds)
+        edges.autoresizingMask = [.width, .height]
+        edges.onBegan = { [weak self] in self?.resizeBegan($0) }
+        edges.onChanged = { [weak self] in self?.resizeChanged($0, by: $1) }
+        edges.onEnded = { [weak self] in self?.resizeEnded() }
+        hosting.view.addSubview(edges)
+
+        let center = NotificationCenter.default
+        center.publisher(for: NSWindow.didResizeNotification, object: panel)
+            .sink { [weak self] _ in self?.place() }
+            .store(in: &cancellables)
+        center.publisher(for: NSApplication.didChangeScreenParametersNotification)
             .sink { [weak self] _ in self?.place() }
             .store(in: &cancellables)
 
-        NotificationCenter.default.publisher(for: Self.resetPositionNotification)
+        center.publisher(for: Self.resetPositionNotification)
             .sink { [weak self] _ in
                 UserDefaults.standard.removeObject(forKey: Self.frameKey)
                 UserDefaults.standard.removeObject(forKey: Self.scaleKey)
@@ -62,7 +83,7 @@ final class SessionWidgetController {
             .map { !$0.isEmpty }
             .removeDuplicates()
             .combineLatest(
-                NotificationCenter.default.publisher(for: UserDefaults.didChangeNotification)
+                center.publisher(for: UserDefaults.didChangeNotification)
                     .map { _ in UserDefaults.standard.bool(forKey: Self.visibilityKey) }
                     .prepend(UserDefaults.standard.bool(forKey: Self.visibilityKey))
                     .removeDuplicates()
@@ -77,6 +98,8 @@ final class SessionWidgetController {
         focusService.focus(session)
         store.acknowledge(session.id)
     }
+
+    // MARK: - Moving
 
     private func dragChanged() {
         guard resizeStart == nil else { return }
@@ -93,39 +116,46 @@ final class SessionWidgetController {
     private func dragEnded() {
         guard dragStart != nil else { return }
         dragStart = nil
-        UserDefaults.standard.set(NSStringFromRect(panel.frame), forKey: Self.frameKey)
+        saveFrame()
         place()
         // The row button fires on mouse-up after the gesture ends; swallow that click.
         DispatchQueue.main.async { [weak self] in self?.isDragging = false }
     }
 
-    /// Scales the widget from the bottom-right grip; content (and therefore the panel) follows the scale.
-    private func resizeChanged() {
-        let mouse = NSEvent.mouseLocation
-        guard let start = resizeStart else {
-            // The move gesture may have seen this mouse-down first; undo it.
-            if let move = dragStart {
-                panel.setFrameOrigin(move.origin)
-                dragStart = nil
-            }
-            let frame = panel.frame
-            resizeStart = (mouse.x, frame.width, UserDefaults.standard.object(forKey: Self.scaleKey) as? Double ?? 1,
-                           CGPoint(x: frame.minX, y: frame.maxY))
-            isDragging = true
-            return
+    // MARK: - Resizing
+
+    /// Dragging an edge changes the scale; the content (and so the panel) grows to match while the
+    /// opposite edges stay put.
+    private func resizeBegan(_ edges: EdgeResizeView.Edges) {
+        let frame = panel.frame
+        let anchor = CGPoint(x: edges.contains(.left) ? frame.maxX : frame.minX,
+                             y: edges.contains(.top) ? frame.minY : frame.maxY)
+        resizeStart = (frame.size, scale, anchor, edges)
+    }
+
+    private func resizeChanged(_ edges: EdgeResizeView.Edges, by delta: CGVector) {
+        guard let start = resizeStart, start.size.width > 0, start.size.height > 0 else { return }
+        let factor: CGFloat
+        if edges.contains(.right) {
+            factor = (start.size.width + delta.dx) / start.size.width
+        } else if edges.contains(.left) {
+            factor = (start.size.width - delta.dx) / start.size.width
+        } else if edges.contains(.top) {
+            factor = (start.size.height + delta.dy) / start.size.height
+        } else {
+            factor = (start.size.height - delta.dy) / start.size.height
         }
-        let scale = start.scale * Double((start.width + mouse.x - start.mouseX) / start.width)
-        UserDefaults.standard.set(min(max(scale, Self.scaleRange.lowerBound), Self.scaleRange.upperBound),
-                                  forKey: Self.scaleKey)
+        scale = start.scale * Double(factor)
     }
 
     private func resizeEnded() {
         guard resizeStart != nil else { return }
-        resizeStart = nil
-        UserDefaults.standard.set(NSStringFromRect(panel.frame), forKey: Self.frameKey)
         place()
-        DispatchQueue.main.async { [weak self] in self?.isDragging = false }
+        resizeStart = nil
+        saveFrame()
     }
+
+    // MARK: - Placement
 
     private func setVisible(_ visible: Bool) {
         if visible {
@@ -136,12 +166,19 @@ final class SessionWidgetController {
         }
     }
 
+    private func saveFrame() {
+        UserDefaults.standard.set(NSStringFromRect(panel.frame), forKey: Self.frameKey)
+    }
+
     /// Restores the saved position, keeping the edge nearest the screen border fixed as rows come and go.
     private func place() {
         guard dragStart == nil else { return }
         let size = panel.frame.size
         if let resizeStart {
-            panel.setFrameOrigin(CGPoint(x: resizeStart.topLeft.x, y: resizeStart.topLeft.y - size.height))
+            panel.setFrameOrigin(CGPoint(x: resizeStart.edges.contains(.left) ? resizeStart.anchor.x - size.width
+                                                                                : resizeStart.anchor.x,
+                                         y: resizeStart.edges.contains(.top) ? resizeStart.anchor.y
+                                                                             : resizeStart.anchor.y - size.height))
             return
         }
         let saved = UserDefaults.standard.string(forKey: Self.frameKey).map(NSRectFromString)
