@@ -1,7 +1,7 @@
 import Darwin
 import Foundation
 
-enum TerminalDetector {
+nonisolated enum TerminalDetector {
     /// Codex runs hooks from its detached `codex app-server` daemon, so the hook's own ancestry and
     /// environment say nothing about the terminal. In that case the interactive agent process with
     /// the same working directory is located and used instead.
@@ -9,16 +9,27 @@ enum TerminalDetector {
                         workingDirectory: String? = nil,
                         environment: [String: String] = ProcessInfo.processInfo.environment) -> TerminalContext {
         let ancestry = processAncestry(startingAt: getppid())
-        if ancestry.tty == nil, let providerID, let workingDirectory,
-           let client = interactiveClient(named: executableName(for: providerID), workingDirectory: workingDirectory) {
+        let name = providerID.flatMap(agentName(for:))
+        if ancestry.tty == nil, let workingDirectory,
+           let client = interactiveClient(named: name, workingDirectory: workingDirectory) {
             let clientAncestry = processAncestry(startingAt: client)
             return TerminalContext(applicationBundleID: bundleID(from: processEnvironment(of: client)),
                                    tty: clientAncestry.tty,
-                                   processIDs: clientAncestry.processIDs)
+                                   processIDs: clientAncestry.processIDs,
+                                   agentProcessID: client)
         }
         return TerminalContext(applicationBundleID: bundleID(from: environment),
                                tty: ancestry.tty,
-                               processIDs: ancestry.processIDs)
+                               processIDs: ancestry.processIDs,
+                               agentProcessID: name.flatMap { name in
+                                   ancestry.processIDs.first { processInfo($0).map(commandName) == name }
+                               })
+    }
+
+    /// True while `processID` is still the provider's agent; checking the name guards against PID reuse.
+    static func isAgentRunning(processID: Int32, providerID: ProviderID) -> Bool {
+        guard let name = agentName(for: providerID), let info = processInfo(processID) else { return false }
+        return commandName(info) == name
     }
 
     /// `__CFBundleIdentifier` is inherited from the app that launched the shell and is more reliable
@@ -38,8 +49,12 @@ enum TerminalDetector {
         }
     }
 
-    private static func executableName(for providerID: ProviderID) -> String? {
-        providerID == .codex ? "codex" : nil
+    private static func agentName(for providerID: ProviderID) -> String? {
+        switch providerID {
+        case .codex: "codex"
+        case .claude: "claude"
+        default: nil
+        }
     }
 
     private static func processAncestry(startingAt start: pid_t) -> (tty: String?, processIDs: [Int32]) {
@@ -67,7 +82,7 @@ enum TerminalDetector {
 
         let candidates = pids.prefix(Int(filled)).filter { pid in
             guard pid > 1, let info = processInfo(pid), info.kp_eproc.e_ucred.cr_uid == uid,
-                  ttyName(info) != nil, executablePath(of: pid)?.split(separator: "/").last == Substring(name),
+                  ttyName(info) != nil, commandName(info) == name,
                   let cwd = currentDirectory(of: pid)
             else { return false }
             return URL(fileURLWithPath: cwd).resolvingSymlinksInPath().path == target
@@ -86,6 +101,13 @@ enum TerminalDetector {
         return info
     }
 
+    /// The kernel's short process name (`claude` even when the binary is a versioned file behind a symlink).
+    private static func commandName(_ info: kinfo_proc) -> String {
+        withUnsafeBytes(of: info.kp_proc.p_comm) { bytes in
+            String(decoding: bytes.prefix { $0 != 0 }, as: UTF8.self)
+        }
+    }
+
     private static func ttyName(_ info: kinfo_proc) -> String? {
         let device = info.kp_eproc.e_tdev
         guard device != -1, let name = devname(device, S_IFCHR) else { return nil }
@@ -96,12 +118,6 @@ enum TerminalDetector {
         guard let info = processInfo(pid) else { return 0 }
         let start = info.kp_proc.p_starttime
         return Double(start.tv_sec) + Double(start.tv_usec) / 1_000_000
-    }
-
-    private static func executablePath(of pid: pid_t) -> String? {
-        var buffer = [CChar](repeating: 0, count: Int(MAXPATHLEN) * 4)
-        guard proc_pidpath(pid, &buffer, UInt32(buffer.count)) > 0 else { return nil }
-        return String(cString: buffer)
     }
 
     private static func currentDirectory(of pid: pid_t) -> String? {

@@ -9,6 +9,7 @@ final class AppServices {
     private var widget: SessionWidgetController?
     private var watcher: EventInboxWatcher?
     private var expiryTimer: Timer?
+    private var exitCheckTimer: Timer?
     private var terminationObserver: NSObjectProtocol?
 
     init() {
@@ -35,6 +36,11 @@ final class AppServices {
             forName: NSApplication.willTerminateNotification, object: nil, queue: .main
         ) { [store] _ in
             MainActor.assumeIsolated { store.saveNow() }
+        }
+
+        store.removeExitedSessions(isRunning: TerminalDetector.isAgentRunning)
+        exitCheckTimer = Timer.scheduledTimer(withTimeInterval: 5, repeats: true) { [store] _ in
+            MainActor.assumeIsolated { store.removeExitedSessions(isRunning: TerminalDetector.isAgentRunning) }
         }
 
         store.expireStaleSessions()

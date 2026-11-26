@@ -289,6 +289,30 @@ final class SessionExpiryTests: XCTestCase {
         XCTAssertTrue(store.sessions.isEmpty)
     }
 
+    func testExitedAgentsAreRemovedAndLateEventsIgnored() {
+        let store = SessionStore()
+        func event(_ id: String, pid: Int32?, at timestamp: Date) -> AgentEvent {
+            AgentEvent(schemaVersion: 1, id: UUID(), providerID: .codex, type: .workStarted, reason: nil,
+                       externalSessionID: id, projectName: "P", workingDirectory: nil,
+                       terminalContext: TerminalContext(agentProcessID: pid), timestamp: timestamp)
+        }
+        let start = Date.now
+        store.receive(event("exited", pid: 111, at: start))
+        store.receive(event("alive", pid: 222, at: start))
+        store.receive(event("unknown", pid: nil, at: start))
+
+        store.removeExitedSessions(isRunning: { pid, _ in pid == 222 })
+        XCTAssertEqual(Set(store.sessions.keys.map(\.externalSessionID)), ["alive", "unknown"])
+
+        store.receive(event("exited", pid: 111, at: start.addingTimeInterval(-1)))
+        XCTAssertNil(store.sessions[SessionKey(providerID: .codex, externalSessionID: "exited")])
+    }
+
+    func testAgentRunningCheckMatchesProcessName() {
+        XCTAssertFalse(TerminalDetector.isAgentRunning(processID: getpid(), providerID: .claude))
+        XCTAssertFalse(TerminalDetector.isAgentRunning(processID: 999_999, providerID: .codex))
+    }
+
     func testPersistenceSkipsUnreadableEntries() throws {
         let url = FileManager.default.temporaryDirectory.appendingPathComponent("\(UUID().uuidString).json")
         defer { try? FileManager.default.removeItem(at: url) }

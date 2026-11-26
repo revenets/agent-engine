@@ -103,6 +103,21 @@ final class SessionStore: ObservableObject {
         endedAt = endedAt.filter { now.timeIntervalSince($0.value) < Self.sessionLifetime }
     }
     
+    /// Drops sessions whose agent process has exited, e.g. after Ctrl+C, when `SessionEnd` comes late or never.
+    func removeExitedSessions(now: Date = .now, isRunning: (_ processID: Int32, _ providerID: ProviderID) -> Bool) {
+        let exited = sessions.values.filter { session in
+            guard let pid = session.terminalContext?.agentProcessID else { return false }
+            return !isRunning(pid, session.id.providerID)
+        }
+        guard !exited.isEmpty else { return }
+        var updated = sessions
+        for session in exited {
+            updated[session.id] = nil
+            endedAt[session.id] = now
+        }
+        sessions = updated
+    }
+
     /// Writes pending changes immediately; called before the app quits.
     func saveNow() {
         pendingSave?.cancel()

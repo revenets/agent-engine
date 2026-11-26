@@ -21,6 +21,8 @@ struct TerminalContext: Codable, Equatable, Sendable {
     var tty: String?
     /// The agent's ancestor processes, nearest first; one of them is the terminal's shell.
     var processIDs: [Int32]?
+    /// The interactive `claude` / `codex` process; when it exits, the session is over even if no `SessionEnd` arrives.
+    var agentProcessID: Int32?
 }
 
 struct AgentEvent: Codable, Identifiable, Sendable {
