@@ -5,15 +5,18 @@ import SwiftUI
 @MainActor
 final class SessionWidgetController {
     static let visibilityKey = "widget.visible"
+    static let scaleKey = "widget.scale"
     static let resetPositionNotification = Notification.Name("AgentEngine.resetWidgetPosition")
     private static let frameKey = "widget.frame"
     private static let margin: CGFloat = 12
+    private static let scaleRange: ClosedRange<Double> = 0.75...2
 
     private let store: SessionStore
     private let focusService = SessionFocusService()
     private let panel: NSPanel
     private var cancellables = Set<AnyCancellable>()
     private var dragStart: (mouse: CGPoint, origin: CGPoint)?
+    private var resizeStart: (mouseX: CGFloat, width: CGFloat, scale: Double, topLeft: CGPoint)?
     private var isDragging = false
 
     init(store: SessionStore, usage: UsageStore) {
@@ -32,7 +35,9 @@ final class SessionWidgetController {
         let root = SessionWidgetView(
             onSelect: { [weak self] session in self?.select(session) },
             onDragChanged: { [weak self] in self?.dragChanged() },
-            onDragEnded: { [weak self] in self?.dragEnded() }
+            onDragEnded: { [weak self] in self?.dragEnded() },
+            onResizeChanged: { [weak self] in self?.resizeChanged() },
+            onResizeEnded: { [weak self] in self?.resizeEnded() }
         )
         .environmentObject(store)
         .environmentObject(usage)
@@ -48,6 +53,7 @@ final class SessionWidgetController {
         NotificationCenter.default.publisher(for: Self.resetPositionNotification)
             .sink { [weak self] _ in
                 UserDefaults.standard.removeObject(forKey: Self.frameKey)
+                UserDefaults.standard.removeObject(forKey: Self.scaleKey)
                 self?.place()
             }
             .store(in: &cancellables)
@@ -73,6 +79,7 @@ final class SessionWidgetController {
     }
 
     private func dragChanged() {
+        guard resizeStart == nil else { return }
         let mouse = NSEvent.mouseLocation
         guard let start = dragStart else {
             dragStart = (mouse, panel.frame.origin)
@@ -92,6 +99,34 @@ final class SessionWidgetController {
         DispatchQueue.main.async { [weak self] in self?.isDragging = false }
     }
 
+    /// Scales the widget from the bottom-right grip; content (and therefore the panel) follows the scale.
+    private func resizeChanged() {
+        let mouse = NSEvent.mouseLocation
+        guard let start = resizeStart else {
+            // The move gesture may have seen this mouse-down first; undo it.
+            if let move = dragStart {
+                panel.setFrameOrigin(move.origin)
+                dragStart = nil
+            }
+            let frame = panel.frame
+            resizeStart = (mouse.x, frame.width, UserDefaults.standard.object(forKey: Self.scaleKey) as? Double ?? 1,
+                           CGPoint(x: frame.minX, y: frame.maxY))
+            isDragging = true
+            return
+        }
+        let scale = start.scale * Double((start.width + mouse.x - start.mouseX) / start.width)
+        UserDefaults.standard.set(min(max(scale, Self.scaleRange.lowerBound), Self.scaleRange.upperBound),
+                                  forKey: Self.scaleKey)
+    }
+
+    private func resizeEnded() {
+        guard resizeStart != nil else { return }
+        resizeStart = nil
+        UserDefaults.standard.set(NSStringFromRect(panel.frame), forKey: Self.frameKey)
+        place()
+        DispatchQueue.main.async { [weak self] in self?.isDragging = false }
+    }
+
     private func setVisible(_ visible: Bool) {
         if visible {
             place()
@@ -105,6 +140,10 @@ final class SessionWidgetController {
     private func place() {
         guard dragStart == nil else { return }
         let size = panel.frame.size
+        if let resizeStart {
+            panel.setFrameOrigin(CGPoint(x: resizeStart.topLeft.x, y: resizeStart.topLeft.y - size.height))
+            return
+        }
         let saved = UserDefaults.standard.string(forKey: Self.frameKey).map(NSRectFromString)
         let screen = saved.flatMap { rect in NSScreen.screens.first { $0.visibleFrame.intersects(rect) } }
             ?? NSScreen.main

@@ -27,7 +27,7 @@ struct SettingsView: View {
                     Text(launchAtLoginError).font(.caption).foregroundStyle(.red)
                 }
                 Toggle("Show floating agent list", isOn: $widgetVisible)
-                LabeledContent("Agent list position") {
+                LabeledContent("Agent list position and size") {
                     Button("Reset") {
                         NotificationCenter.default.post(name: SessionWidgetController.resetPositionNotification, object: nil)
                     }
