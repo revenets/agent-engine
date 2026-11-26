@@ -10,8 +10,12 @@ enum HookCommand {
         guard let provider = arguments.first.map(ProviderID.init(rawValue:)) else { return 0 }
         let data = FileHandle.standardInput.readDataToEndOfFile()
         guard data.count <= maxPayloadSize,
-              let payload = (try? JSONSerialization.jsonObject(with: data)) as? [String: Any],
-              let event = HookEventMapper(providerID: provider).event(
+              let payload = (try? JSONSerialization.jsonObject(with: data)) as? [String: Any]
+        else { return 0 }
+        if provider == .codex, let usage = UsageReport.fromCodexHook(payload) {
+            try? UsageDirectory().write(usage)
+        }
+        guard let event = HookEventMapper(providerID: provider).event(
                   from: payload,
                   terminal: TerminalDetector.current(providerID: provider, workingDirectory: payload["cwd"] as? String))
         else { return 0 }

@@ -1,0 +1,44 @@
+import Foundation
+
+/// Token usage reported by an agent for one session. Only numbers are stored, never content.
+nonisolated struct SessionUsage: Codable, Equatable, Sendable {
+    struct Window: Codable, Equatable, Sendable {
+        var usedPercent: Double
+        var resetsAt: Date
+    }
+
+    var providerID: ProviderID
+    var sessionID: String
+    /// Share of the context window in use, when the agent reports the window size.
+    var contextPercent: Double?
+    /// Tokens in context, for agents that report counts but not the window size.
+    var contextTokens: Int?
+    /// Account-wide plan limits; the same for every session of a provider.
+    var fiveHour: Window?
+    var sevenDay: Window?
+
+    var key: SessionKey { SessionKey(providerID: providerID, externalSessionID: sessionID) }
+
+    var contextText: String? {
+        if let contextPercent { return "\(Int(contextPercent.rounded()))% context" }
+        if let contextTokens { return "\(Self.compact(contextTokens)) context" }
+        return nil
+    }
+
+    func planLimitText(now: Date = .now) -> String? {
+        let parts = [fiveHourText(now: now), sevenDayText(now: now)].compactMap { $0 }
+        return parts.isEmpty ? nil : parts.joined(separator: " · ")
+    }
+
+    func fiveHourText(now: Date = .now) -> String? { Self.text("5h", fiveHour, now: now) }
+    func sevenDayText(now: Date = .now) -> String? { Self.text("7d", sevenDay, now: now) }
+
+    private static func text(_ label: String, _ window: Window?, now: Date) -> String? {
+        guard let window, window.resetsAt > now else { return nil }
+        return "\(label) \(Int(window.usedPercent.rounded()))%"
+    }
+
+    private static func compact(_ tokens: Int) -> String {
+        tokens >= 1000 ? "\(tokens / 1000)K" : "\(tokens)"
+    }
+}

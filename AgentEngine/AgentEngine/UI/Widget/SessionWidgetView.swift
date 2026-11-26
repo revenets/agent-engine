@@ -2,6 +2,7 @@ import SwiftUI
 
 struct SessionWidgetView: View {
     @EnvironmentObject private var store: SessionStore
+    @EnvironmentObject private var usage: UsageStore
     let onSelect: (AgentSession) -> Void
     let onDragChanged: () -> Void
     let onDragEnded: () -> Void
@@ -10,12 +11,14 @@ struct SessionWidgetView: View {
         VStack(alignment: .leading, spacing: 2) {
             ForEach(store.sortedSessions) { session in
                 SessionRow(session: session,
+                           limitText: usage.limitText(for: session.id),
+                           detailText: usage.detailText(for: session.id),
                            action: { onSelect(session) },
                            onMarkHandled: session.needsAction ? { store.markHandled(session.id) } : nil)
             }
         }
         .padding(6)
-        .frame(width: 260)
+        .frame(width: 280)
         .background(.regularMaterial, in: RoundedRectangle(cornerRadius: 14, style: .continuous))
         .overlay {
             RoundedRectangle(cornerRadius: 14, style: .continuous)
@@ -31,6 +34,10 @@ struct SessionWidgetView: View {
 
 struct SessionRow: View {
     let session: AgentSession
+    /// The 5-hour plan window, shown before the status.
+    var limitText: String?
+    /// Context and weekly usage, shown on a third line.
+    var detailText: String?
     let action: () -> Void
     var onMarkHandled: (() -> Void)?
     var onRemove: (() -> Void)?
@@ -46,10 +53,16 @@ struct SessionRow: View {
                         Text(session.projectName)
                             .font(.system(size: 12, weight: .semibold))
                             .lineLimit(1)
-                        Text("\(session.id.providerID.displayName) · \(session.state.displayName)")
+                        Text(subtitle)
                             .font(.system(size: 11))
                             .foregroundStyle(.secondary)
                             .lineLimit(1)
+                        if let detailText {
+                            Text(detailText)
+                                .font(.system(size: 10))
+                                .foregroundStyle(.tertiary)
+                                .lineLimit(1)
+                        }
                     }
                     Spacer(minLength: 4)
                     if session.needsAction {
@@ -79,6 +92,12 @@ struct SessionRow: View {
         .background(isHovered ? Color.primary.opacity(0.08) : .clear,
                     in: RoundedRectangle(cornerRadius: 8, style: .continuous))
         .onHover { isHovered = $0 }
+    }
+
+    private var subtitle: String {
+        [limitText, session.state.displayName]
+            .compactMap { $0 }
+            .joined(separator: " · ")
     }
 }
 

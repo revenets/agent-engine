@@ -11,6 +11,7 @@ import SwiftUI
 
 struct MenuContentView: View {
     @EnvironmentObject private var store: SessionStore
+    @EnvironmentObject private var usage: UsageStore
     @Environment(\.openSettings) private var openSettings
     private let focusService = SessionFocusService()
     
@@ -27,6 +28,8 @@ struct MenuContentView: View {
                     ForEach(sessions) { session in
                         SessionRow(
                             session: session,
+                            limitText: usage.limitText(for: session.id),
+                            detailText: usage.detailText(for: session.id),
                             action: {
                                 focusService.focus(session)
                                 store.acknowledge(session.id)
@@ -37,7 +40,6 @@ struct MenuContentView: View {
                     }
                 }
             }
-            
             #if DEBUG
             Divider().padding(.vertical, 6)
             DisclosureGroup("Debug events") {

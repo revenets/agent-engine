@@ -1,0 +1,100 @@
+import Combine
+import Foundation
+
+/// One file per session, overwritten in place, so frequent reports never pile up.
+nonisolated struct UsageDirectory {
+    private static let maxFileSize = 16 * 1024
+
+    let directory: URL
+
+    init(directory: URL = AppPaths.supportDirectory.appendingPathComponent("usage", isDirectory: true)) {
+        self.directory = directory
+    }
+
+    func write(_ usage: SessionUsage) throws {
+        try FileManager.default.createDirectory(at: directory, withIntermediateDirectories: true,
+                                                attributes: [.posixPermissions: 0o700])
+        let data = try JSONEncoder().encode(usage)
+        let url = fileURL(for: usage.key)
+        // Status lines re-run constantly; skipping unchanged data avoids waking the app.
+        if (try? Data(contentsOf: url)) == data { return }
+        try data.write(to: url, options: .atomic)
+    }
+
+    /// Reads every report, deleting ones older than `maxAge`. Returns each report with its modification date.
+    func readAll(maxAge: TimeInterval, now: Date = .now) -> [(usage: SessionUsage, updatedAt: Date)] {
+        let files = (try? FileManager.default.contentsOfDirectory(
+            at: directory, includingPropertiesForKeys: [.contentModificationDateKey], options: [.skipsHiddenFiles])) ?? []
+        return files.filter { $0.pathExtension == "json" }.compactMap { url in
+            guard let modified = try? url.resourceValues(forKeys: [.contentModificationDateKey]).contentModificationDate
+            else { return nil }
+            guard now.timeIntervalSince(modified) < maxAge else {
+                try? FileManager.default.removeItem(at: url)
+                return nil
+            }
+            guard let data = try? Data(contentsOf: url), data.count <= Self.maxFileSize,
+                  let usage = try? JSONDecoder().decode(SessionUsage.self, from: data)
+            else { return nil }
+            return (usage, modified)
+        }
+    }
+
+    private func fileURL(for key: SessionKey) -> URL {
+        let safeID = String(key.externalSessionID.unicodeScalars
+            .map { CharacterSet.alphanumerics.contains($0) || $0 == "-" ? Character($0) : "_" }
+            .prefix(128))
+        return directory.appendingPathComponent("\(key.providerID.rawValue)-\(safeID).json")
+    }
+}
+
+@MainActor
+final class UsageStore: ObservableObject {
+    @Published private(set) var sessions: [SessionKey: SessionUsage] = [:]
+    /// The most recent plan-limit report per provider; limits are account-wide, not per session.
+    @Published private(set) var planLimits: [ProviderID: SessionUsage] = [:]
+
+    private let directory: UsageDirectory
+    private var source: DispatchSourceFileSystemObject?
+
+    init(directory: UsageDirectory = UsageDirectory()) {
+        self.directory = directory
+    }
+
+    func start() {
+        try? FileManager.default.createDirectory(at: directory.directory, withIntermediateDirectories: true,
+                                                 attributes: [.posixPermissions: 0o700])
+        let descriptor = open(directory.directory.path, O_EVTONLY)
+        guard descriptor >= 0 else { return }
+        let source = DispatchSource.makeFileSystemObjectSource(fileDescriptor: descriptor, eventMask: .write, queue: .main)
+        source.setEventHandler { [weak self] in
+            MainActor.assumeIsolated { self?.reload() }
+        }
+        source.setCancelHandler { close(descriptor) }
+        source.resume()
+        self.source = source
+        reload()
+    }
+
+    func reload(now: Date = .now) {
+        let reports = directory.readAll(maxAge: SessionStore.sessionLifetime, now: now)
+        let updatedSessions = Dictionary(reports.map { ($0.usage.key, $0.usage) }, uniquingKeysWith: { $1 })
+        var updatedLimits: [ProviderID: SessionUsage] = [:]
+        for report in reports.sorted(by: { $0.updatedAt < $1.updatedAt })
+        where report.usage.planLimitText(now: now) != nil {
+            updatedLimits[report.usage.providerID] = report.usage
+        }
+        if updatedSessions != sessions { sessions = updatedSessions }
+        if updatedLimits != planLimits { planLimits = updatedLimits }
+    }
+
+    /// The provider's 5-hour window, shown next to the session's status.
+    func limitText(for key: SessionKey, now: Date = .now) -> String? {
+        planLimits[key.providerID]?.fiveHourText(now: now)
+    }
+
+    /// The session's own context plus the provider's 7-day window, e.g. "61% context · 7d 69%".
+    func detailText(for key: SessionKey, now: Date = .now) -> String? {
+        let items = [sessions[key]?.contextText, planLimits[key.providerID]?.sevenDayText(now: now)].compactMap { $0 }
+        return items.isEmpty ? nil : items.joined(separator: " · ")
+    }
+}

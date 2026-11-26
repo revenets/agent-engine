@@ -16,7 +16,7 @@ final class SessionWidgetController {
     private var dragStart: (mouse: CGPoint, origin: CGPoint)?
     private var isDragging = false
 
-    init(store: SessionStore) {
+    init(store: SessionStore, usage: UsageStore) {
         self.store = store
         UserDefaults.standard.register(defaults: [Self.visibilityKey: true])
 
@@ -35,6 +35,7 @@ final class SessionWidgetController {
             onDragEnded: { [weak self] in self?.dragEnded() }
         )
         .environmentObject(store)
+        .environmentObject(usage)
         let hosting = NSHostingController(rootView: AnyView(root))
         hosting.sizingOptions = [.preferredContentSize]
         panel.contentViewController = hosting

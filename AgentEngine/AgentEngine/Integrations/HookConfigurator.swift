@@ -29,14 +29,19 @@ nonisolated struct HookConfigurator {
 
     /// Identifies commands owned by Agent Engine regardless of where the app is installed.
     static let ownershipMarker = "/Contents/MacOS/AgentEngine\" hook "
+    static let statusLineOwnershipMarker = "/Contents/MacOS/AgentEngine\" statusline "
     private static let timeoutSeconds = 3
 
     let providerID: ProviderID
     let configURL: URL
     let executablePath: String
     let events: [HookEvent]
+    /// Claude Code reports token usage only to its status line, which holds a single command; it is
+    /// installed only when the user has none of their own.
+    var managesStatusLine = false
 
     var command: String { "\"\(executablePath)\" hook \(providerID.rawValue)" }
+    var statusLineCommand: String { "\"\(executablePath)\" statusline \(providerID.rawValue)" }
     var backupURL: URL { configURL.appendingPathExtension("agent-engine-backup") }
 
     static func claude(home: URL = FileManager.default.homeDirectoryForCurrentUser,
@@ -55,7 +60,8 @@ nonisolated struct HookConfigurator {
                 HookEvent(name: "Stop"),
                 HookEvent(name: "StopFailure"),
                 HookEvent(name: "SessionEnd"),
-            ]
+            ],
+            managesStatusLine: true
         )
     }
 
@@ -91,6 +97,11 @@ nonisolated struct HookConfigurator {
             }
         }
         if installed.isEmpty { return .notConnected }
+        if managesStatusLine {
+            let current = Self.statusLineCommand(in: root)
+            if let current, Self.isOwnedStatusLine(current), current != statusLineCommand { return .needsRepair }
+            if root["statusLine"] == nil { return .outdated }
+        }
         let expected = events.map { "\($0.name)|\($0.matcher ?? "")" }
         return installed.sorted() == expected.sorted() ? .connected : .outdated
     }
@@ -106,13 +117,21 @@ nonisolated struct HookConfigurator {
             hooks[event.name] = Self.groups(in: hooks, event: event.name) + [group]
         }
         root["hooks"] = hooks
+        if managesStatusLine, root["statusLine"] == nil || Self.statusLineCommand(in: root).map(Self.isOwnedStatusLine) == true {
+            root["statusLine"] = ["type": "command", "command": statusLineCommand, "padding": 0]
+        }
         try write(root)
     }
 
     func disconnect() throws {
-        guard var root = try readRoot(), let hooks = root["hooks"] as? [String: Any] else { return }
-        let remaining = Self.removingOwned(from: hooks)
-        if remaining.isEmpty { root["hooks"] = nil } else { root["hooks"] = remaining }
+        guard var root = try readRoot() else { return }
+        if let hooks = root["hooks"] as? [String: Any] {
+            let remaining = Self.removingOwned(from: hooks)
+            root["hooks"] = remaining.isEmpty ? nil : remaining
+        }
+        if Self.statusLineCommand(in: root).map(Self.isOwnedStatusLine) == true {
+            root["statusLine"] = nil
+        }
         try write(root)
     }
 
@@ -150,6 +169,14 @@ nonisolated struct HookConfigurator {
 
     private static func isOwned(_ command: String) -> Bool {
         command.contains(ownershipMarker)
+    }
+
+    private static func statusLineCommand(in root: [String: Any]) -> String? {
+        (root["statusLine"] as? [String: Any])?["command"] as? String
+    }
+
+    private static func isOwnedStatusLine(_ command: String) -> Bool {
+        command.contains(statusLineOwnershipMarker)
     }
 
     private static func removingOwned(from hooks: [String: Any]) -> [String: Any] {

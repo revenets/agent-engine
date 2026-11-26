@@ -196,6 +196,37 @@ final class HookConfiguratorTests: XCTestCase {
         XCTAssertEqual(configurator.status(), .connected)
     }
 
+    func testStatusLineIsAddedOnlyWhenTheUserHasNone() throws {
+        let configurator = makeClaude()
+        try configurator.connect()
+        var root = try read(configurator.configURL)
+        XCTAssertEqual((root["statusLine"] as? [String: Any])?["command"] as? String, configurator.statusLineCommand)
+        XCTAssertEqual(configurator.status(), .connected)
+
+        try configurator.disconnect()
+        XCTAssertNil(try read(configurator.configURL)["statusLine"])
+
+        let custom: [String: Any] = ["type": "command", "command": "~/my-statusline.sh"]
+        try write(["statusLine": custom], to: configurator.configURL)
+        try configurator.connect()
+        root = try read(configurator.configURL)
+        XCTAssertEqual((root["statusLine"] as? [String: Any])?["command"] as? String, "~/my-statusline.sh")
+        XCTAssertEqual(configurator.status(), .connected)
+
+        try configurator.disconnect()
+        XCTAssertNotNil(try read(configurator.configURL)["statusLine"])
+    }
+
+    func testMissingStatusLineMarksHooksOutdated() throws {
+        let configurator = makeClaude()
+        try configurator.connect()
+        var root = try read(configurator.configURL)
+        root["statusLine"] = nil
+        try write(root, to: configurator.configURL)
+
+        XCTAssertEqual(configurator.status(), .outdated)
+    }
+
     func testInvalidJSONIsLeftUntouched() throws {
         let configurator = makeClaude()
         try Data("{ not json".utf8).write(to: configurator.configURL)
@@ -281,6 +312,91 @@ final class SessionExpiryTests: XCTestCase {
 
         let restored = SessionStore(persistence: SessionPersistence(fileURL: url))
         XCTAssertEqual(restored.sessions.values.first?.state, .approvalRequired)
+    }
+}
+
+@MainActor
+final class UsageTests: XCTestCase {
+    func testReadsClaudeStatusLineNumbersOnly() throws {
+        let payload: [String: Any] = [
+            "session_id": "s1",
+            "transcript_path": "/secret/transcript.jsonl",
+            "context_window": ["used_percentage": 34.4, "context_window_size": 200000],
+            "rate_limits": [
+                "five_hour": ["used_percentage": 23.5, "resets_at": 4_000_000_000],
+                "seven_day": ["used_percentage": 41.2, "resets_at": 4_000_000_000],
+            ],
+        ]
+        let usage = try XCTUnwrap(UsageReport.fromClaudeStatusLine(payload))
+
+        XCTAssertEqual(usage.contextText, "34% context")
+        XCTAssertEqual(usage.planLimitText(), "5h 24% · 7d 41%")
+        XCTAssertEqual(StatusLineCommand.summary(of: usage), "34% context · 5h 24% · 7d 41%")
+        XCTAssertFalse(String(decoding: try JSONEncoder().encode(usage), as: UTF8.self).contains("secret"))
+    }
+
+    func testStatusLineWithoutNumbersReportsNothing() {
+        XCTAssertNil(UsageReport.fromClaudeStatusLine(["session_id": "s1", "context_window": ["used_percentage": NSNull()]]))
+    }
+
+    func testExpiredPlanWindowsAreHidden() {
+        let past = Date(timeIntervalSinceNow: -60)
+        let usage = SessionUsage(providerID: .claude, sessionID: "s1",
+                                 fiveHour: .init(usedPercent: 90, resetsAt: past),
+                                 sevenDay: .init(usedPercent: 40, resetsAt: .distantFuture))
+        XCTAssertEqual(usage.planLimitText(), "7d 40%")
+    }
+
+    func testReadsCodexContextFromMainAgentSampling() {
+        var payload: [String: Any] = [
+            "session_id": "c1", "hook_event_name": "PostModelRequest", "status": "completed", "kind": "sampling",
+            "token_usage": ["input_tokens": 182_400, "cached_input_tokens": 150_000, "output_tokens": 900,
+                            "reasoning_output_tokens": 300, "total_tokens": 183_300],
+        ]
+        XCTAssertEqual(UsageReport.fromCodexHook(payload)?.contextText, "182K context")
+
+        payload["agent_id"] = "sub-1"
+        XCTAssertNil(UsageReport.fromCodexHook(payload))
+        payload["agent_id"] = nil
+        payload["kind"] = "background_compaction"
+        XCTAssertNil(UsageReport.fromCodexHook(payload))
+        payload["kind"] = "sampling"
+        payload["status"] = "failed"
+        XCTAssertNil(UsageReport.fromCodexHook(payload))
+    }
+
+    func testUsageStoreKeepsLatestPlanLimitsPerProvider() throws {
+        let directory = FileManager.default.temporaryDirectory.appendingPathComponent(UUID().uuidString, isDirectory: true)
+        defer { try? FileManager.default.removeItem(at: directory) }
+        let files = UsageDirectory(directory: directory)
+        let fiveHour = SessionUsage.Window(usedPercent: 12, resetsAt: .distantFuture)
+        let sevenDay = SessionUsage.Window(usedPercent: 68, resetsAt: .distantFuture)
+        try files.write(SessionUsage(providerID: .claude, sessionID: "a", contextPercent: 60,
+                                     fiveHour: fiveHour, sevenDay: sevenDay))
+        try files.write(SessionUsage(providerID: .codex, sessionID: "b", contextTokens: 5000))
+
+        let store = UsageStore(directory: files)
+        store.reload()
+
+        XCTAssertEqual(store.sessions.count, 2)
+        let claude = SessionKey(providerID: .claude, externalSessionID: "a")
+        let otherClaude = SessionKey(providerID: .claude, externalSessionID: "other")
+        let codex = SessionKey(providerID: .codex, externalSessionID: "b")
+        XCTAssertEqual(store.limitText(for: otherClaude), "5h 12%")
+        XCTAssertEqual(store.detailText(for: claude), "60% context · 7d 68%")
+        XCTAssertEqual(store.detailText(for: otherClaude), "7d 68%")
+        XCTAssertNil(store.limitText(for: codex))
+        XCTAssertEqual(store.detailText(for: codex), "5K context")
+    }
+
+    func testOldUsageFilesAreDeleted() throws {
+        let directory = FileManager.default.temporaryDirectory.appendingPathComponent(UUID().uuidString, isDirectory: true)
+        defer { try? FileManager.default.removeItem(at: directory) }
+        let files = UsageDirectory(directory: directory)
+        try files.write(SessionUsage(providerID: .claude, sessionID: "old", contextPercent: 10))
+
+        XCTAssertTrue(files.readAll(maxAge: 60, now: Date(timeIntervalSinceNow: 120)).isEmpty)
+        XCTAssertTrue(try FileManager.default.contentsOfDirectory(atPath: directory.path).isEmpty)
     }
 }
 

@@ -5,6 +5,7 @@ final class AppServices {
     static let uiTestingArgument = "-AgentEngineUITesting"
 
     let store: SessionStore
+    let usage = UsageStore()
     private var widget: SessionWidgetController?
     private var watcher: EventInboxWatcher?
     private var expiryTimer: Timer?
@@ -25,9 +26,10 @@ final class AppServices {
             }
         }
 
-        widget = SessionWidgetController(store: store)
+        widget = SessionWidgetController(store: store, usage: usage)
         watcher = EventInboxWatcher(inbox: EventInbox()) { [store] event in store.receive(event) }
         watcher?.start()
+        usage.start()
 
         terminationObserver = NotificationCenter.default.addObserver(
             forName: NSApplication.willTerminateNotification, object: nil, queue: .main
@@ -36,8 +38,11 @@ final class AppServices {
         }
 
         store.expireStaleSessions()
-        expiryTimer = Timer.scheduledTimer(withTimeInterval: 60, repeats: true) { [store] _ in
-            MainActor.assumeIsolated { store.expireStaleSessions() }
+        expiryTimer = Timer.scheduledTimer(withTimeInterval: 60, repeats: true) { [store, usage] _ in
+            MainActor.assumeIsolated {
+                store.expireStaleSessions()
+                usage.reload()
+            }
         }
     }
 }

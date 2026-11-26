@@ -9,17 +9,21 @@ import SwiftUI
 
 struct AgentEngineApp: App {
     @StateObject private var store: SessionStore
+    @StateObject private var usage: UsageStore
     private let services: AppServices
 
     init() {
         let services = AppServices()
         self.services = services
         _store = StateObject(wrappedValue: services.store)
+        _usage = StateObject(wrappedValue: services.usage)
     }
     
     var body: some Scene {
         MenuBarExtra {
-            MenuContentView().environmentObject(store)
+            MenuContentView()
+                .environmentObject(store)
+                .environmentObject(usage)
         } label: {
             IndicatorLabel(state: store.globalState)
         }
