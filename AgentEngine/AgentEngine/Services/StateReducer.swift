@@ -22,8 +22,7 @@ struct StateReducer {
             lastEventID: nil
         )
         
-        session.projectName = event.projectName
-        session.workingDirectory = event.workingDirectory
+        // Later events report wherever the agent has `cd`-ed to; the project is where it was launched.
         session.terminalContext = event.terminalContext
         session.updatedAt = event.timestamp
         session.lastEventID = event.id

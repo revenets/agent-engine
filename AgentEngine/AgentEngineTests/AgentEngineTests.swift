@@ -65,6 +65,19 @@ final class AgentEngineTests: XCTestCase {
         XCTAssertEqual(result.createdAt, event.timestamp)
     }
 
+    func testReducerKeepsProjectFromLaunchDirectory() {
+        let session = makeSession(state: .running)
+        let event = AgentEvent(schemaVersion: 1, id: UUID(), providerID: .codex, type: .progress, reason: nil,
+                               externalSessionID: "test-session", projectName: "mobile",
+                               workingDirectory: "/tmp/test-project/mobile", terminalContext: nil,
+                               timestamp: Date(timeIntervalSince1970: 1_700_000_100))
+
+        let result = StateReducer().reduce(session, event: event)
+
+        XCTAssertEqual(result.projectName, "Test Project")
+        XCTAssertEqual(result.workingDirectory, "/tmp/test-project")
+    }
+
     func testWorkStartedAndProgressClearWaitingMetadata() {
         let waiting = makeSession(state: .waiting)
 
