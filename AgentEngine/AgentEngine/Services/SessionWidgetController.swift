@@ -150,9 +150,12 @@ final class SessionWidgetController {
 
     private func resizeEnded() {
         guard resizeStart != nil else { return }
+        // Apply the last scale step now so the saved frame has the final size.
+        panel.layoutIfNeeded()
         place()
         resizeStart = nil
         saveFrame()
+        place()
     }
 
     // MARK: - Placement
