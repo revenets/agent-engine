@@ -7,6 +7,15 @@ DERIVED_DATA="$ROOT/build/DerivedData"
 APP_NAME="AgentEngine.app"
 DESTINATION="/Applications/$APP_NAME"
 
+# Signing defaults to the project's team. Override with DEVELOPMENT_TEAM=<your team ID>,
+# or AD_HOC=1 to sign for this Mac only (no Apple developer account needed).
+SIGNING=()
+if [[ "${AD_HOC:-0}" == "1" ]]; then
+  SIGNING=(CODE_SIGN_STYLE=Manual CODE_SIGN_IDENTITY=- DEVELOPMENT_TEAM=)
+elif [[ -n "${DEVELOPMENT_TEAM:-}" ]]; then
+  SIGNING=(DEVELOPMENT_TEAM="$DEVELOPMENT_TEAM")
+fi
+
 echo "Building Release..."
 xcodebuild \
   -project "$ROOT/AgentEngine/AgentEngine.xcodeproj" \
@@ -17,7 +26,8 @@ xcodebuild \
   -quiet \
   build \
   CLANG_COVERAGE_MAPPING=NO \
-  CLANG_ENABLE_CODE_COVERAGE=NO
+  CLANG_ENABLE_CODE_COVERAGE=NO \
+  ${SIGNING[@]+"${SIGNING[@]}"}
 
 BUILT_APP="$DERIVED_DATA/Build/Products/Release/$APP_NAME"
 
