@@ -389,6 +389,25 @@ final class UsageTests: XCTestCase {
         XCTAssertNil(UsageReport.fromCodexHook(payload))
     }
 
+    func testCodexRateLimitsReadsWindowsFromAppServerReply() throws {
+        let reply = try XCTUnwrap(JSONSerialization.jsonObject(with: Data("""
+        {"id": 2, "result": {"accountId": "acct-secret", "rateLimits": {
+          "planType": "plus",
+          "primary": {"usedPercent": 4, "windowDurationMins": 300, "resetsAt": 1795788449},
+          "secondary": {"usedPercent": 41, "windowDurationMins": 10080, "resetsAt": 1795781875}
+        }}}
+        """.utf8)) as? [String: Any])
+
+        let report = try XCTUnwrap(CodexRateLimits.report(fromResponse: reply))
+
+        XCTAssertEqual(report.providerID, .codex)
+        XCTAssertEqual(report.fiveHour?.usedPercent, 4)
+        XCTAssertEqual(report.sevenDay?.usedPercent, 41)
+        XCTAssertEqual(report.sevenDay?.resetsAt, Date(timeIntervalSince1970: 1795781875))
+        XCTAssertNil(report.contextTokens)
+        XCTAssertNil(CodexRateLimits.report(fromResponse: ["id": 2, "error": ["message": "not signed in"]]))
+    }
+
     func testUsageStoreKeepsLatestPlanLimitsPerProvider() throws {
         let directory = FileManager.default.temporaryDirectory.appendingPathComponent(UUID().uuidString, isDirectory: true)
         defer { try? FileManager.default.removeItem(at: directory) }

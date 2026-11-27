@@ -8,6 +8,7 @@ final class AppServices {
     let usage = UsageStore()
     private var widget: SessionWidgetController?
     private var sounds: AlertSoundPlayer?
+    private var codexLimits: CodexLimitsPoller?
     private var watcher: EventInboxWatcher?
     private var expiryTimer: Timer?
     private var exitCheckTimer: Timer?
@@ -35,6 +36,8 @@ final class AppServices {
         watcher = EventInboxWatcher(inbox: EventInbox()) { [store] event in store.receive(event) }
         watcher?.start()
         usage.start()
+        codexLimits = CodexLimitsPoller(store: store)
+        codexLimits?.start()
 
         terminationObserver = NotificationCenter.default.addObserver(
             forName: NSApplication.willTerminateNotification, object: nil, queue: .main
