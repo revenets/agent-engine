@@ -22,10 +22,11 @@ struct SessionFocusService {
             if let tty = session.terminalContext?.tty,
                TerminalTabFocus.supportedApplications.contains(bundleID),
                !NSRunningApplication.runningApplications(withBundleIdentifier: bundleID).isEmpty {
-                // Select the tab first so the reopen below brings that window forward.
+                // Terminal ignores window reordering while it's in the background, so bring it forward first.
                 Task {
-                    _ = await TerminalTabFocus.focus(bundleID: bundleID, tty: tty)
                     activate(bundleID: bundleID)
+                    await waitUntilFrontmost(bundleID: bundleID)
+                    _ = await TerminalTabFocus.focus(bundleID: bundleID, tty: tty)
                 }
                 return
             }
@@ -33,6 +34,13 @@ struct SessionFocusService {
         }
         if let directory = session.workingDirectory {
             NSWorkspace.shared.open(URL(fileURLWithPath: directory, isDirectory: true))
+        }
+    }
+
+    private func waitUntilFrontmost(bundleID: String, timeout: Duration = .seconds(1)) async {
+        let deadline = ContinuousClock.now + timeout
+        while NSWorkspace.shared.frontmostApplication?.bundleIdentifier != bundleID, ContinuousClock.now < deadline {
+            try? await Task.sleep(for: .milliseconds(50))
         }
     }
 

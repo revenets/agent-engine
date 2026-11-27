@@ -6,7 +6,8 @@ import Foundation
 nonisolated enum TerminalTabFocus {
     static let supportedApplications: Set<String> = ["com.apple.Terminal", "com.googlecode.iterm2"]
 
-    /// Selects the tab and raises its window. Returns false when the tab isn't found or automation is denied.
+    /// Selects the tab and raises its window; the app must already be frontmost, or Terminal ignores the reordering.
+    /// Returns false when the tab isn't found or automation is denied.
     static func focus(bundleID: String, tty: String) async -> Bool {
         guard let source = script(bundleID: bundleID, tty: tty) else { return false }
         return await Task.detached(priority: .userInitiated) {
