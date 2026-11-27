@@ -15,6 +15,8 @@ final class EdgeResizeView: NSView {
     /// Reports the pointer's movement since the drag began, in screen points (y grows upward).
     var onChanged: (Edges, CGVector) -> Void = { _, _ in }
     var onEnded: () -> Void = {}
+    /// The panel never becomes the active app, so SwiftUI hover tracking doesn't fire; this does.
+    var onHoverChanged: (Bool) -> Void = { _ in }
 
     private static let thickness: CGFloat = 5
     private var dragEdges: Edges = []
@@ -41,7 +43,13 @@ final class EdgeResizeView: NSView {
         updateCursor(for: edges(at: convert(event.locationInWindow, from: nil)))
     }
 
+    override func mouseEntered(with event: NSEvent) {
+        onHoverChanged(true)
+    }
+
     override func mouseExited(with event: NSEvent) {
+        // Stay expanded while a resize drag leaves the window; mouse-up settles it.
+        onHoverChanged(!dragEdges.isEmpty)
         guard dragEdges.isEmpty else { return }
         updateCursor(for: [])
     }
@@ -63,7 +71,9 @@ final class EdgeResizeView: NSView {
         guard !dragEdges.isEmpty else { return }
         dragEdges = []
         onEnded()
-        updateCursor(for: edges(at: convert(event.locationInWindow, from: nil)))
+        let point = convert(event.locationInWindow, from: nil)
+        onHoverChanged(bounds.contains(point))
+        updateCursor(for: edges(at: point))
     }
 
     private func edges(at point: CGPoint) -> Edges {

@@ -5,6 +5,11 @@ import SwiftUI
 @MainActor
 final class SessionWidgetController {
     static let visibilityKey = "widget.visible"
+    static let collapsesAutomaticallyKey = "widget.collapsesAutomatically"
+    static let hoverAnimationDuration: TimeInterval = 0.25
+    private static let hoverCollapseDelay: Duration = .seconds(10)
+    /// Keeps the list open briefly after the pointer leaves, so aiming for an edge doesn't collapse it.
+    private static let hoverExitDelay: Duration = .milliseconds(400)
     static let scaleKey = "widget.scale"
     static let resetPositionNotification = Notification.Name("AgentEngine.resetWidgetPosition")
     private static let frameKey = "widget.frame"
@@ -13,6 +18,7 @@ final class SessionWidgetController {
 
     private let store: SessionStore
     private let focusService = SessionFocusService()
+    private let hover = WidgetHoverState()
     private let panel: NSPanel
     private let hosting: NSHostingController<AnyView>
     private var cancellables = Set<AnyCancellable>()
@@ -20,6 +26,9 @@ final class SessionWidgetController {
     private var isDragging = false
     /// `anchor` is the corner opposite the dragged edges, kept fixed while the widget scales.
     private var resizeStart: (size: CGSize, scale: Double, anchor: CGPoint, edges: EdgeResizeView.Edges)?
+    private var collapseTask: Task<Void, Never>?
+    /// After the 10-second timeout the list stays collapsed until the pointer leaves and comes back.
+    private var collapsedWhileHovered = false
 
     private var scale: Double {
         get { UserDefaults.standard.object(forKey: Self.scaleKey) as? Double ?? 1 }
@@ -28,7 +37,7 @@ final class SessionWidgetController {
 
     init(store: SessionStore, usage: UsageStore) {
         self.store = store
-        UserDefaults.standard.register(defaults: [Self.visibilityKey: true])
+        UserDefaults.standard.register(defaults: [Self.visibilityKey: true, Self.collapsesAutomaticallyKey: false])
 
         panel = NSPanel(contentRect: .zero, styleMask: [.borderless, .nonactivatingPanel],
                         backing: .buffered, defer: true)
@@ -52,6 +61,7 @@ final class SessionWidgetController {
             )
             .environmentObject(store)
             .environmentObject(usage)
+            .environmentObject(hover)
         )
         hosting.sizingOptions = [.preferredContentSize]
         panel.contentViewController = hosting
@@ -62,6 +72,7 @@ final class SessionWidgetController {
         edges.onBegan = { [weak self] in self?.resizeBegan($0) }
         edges.onChanged = { [weak self] in self?.resizeChanged($0, by: $1) }
         edges.onEnded = { [weak self] in self?.resizeEnded() }
+        edges.onHoverChanged = { [weak self] hovering in self?.hoverChanged(hovering) }
         hosting.view.addSubview(edges)
 
         let center = NotificationCenter.default
@@ -174,6 +185,32 @@ final class SessionWidgetController {
         UserDefaults.standard.set(NSStringFromRect(panel.frame), forKey: Self.frameKey)
     }
 
+    // MARK: - Hover expansion
+
+    private func hoverChanged(_ hovering: Bool) {
+        guard UserDefaults.standard.bool(forKey: Self.collapsesAutomaticallyKey) else { return }
+        collapseTask?.cancel()
+        guard hovering else {
+            collapseTask = Task { [weak self] in
+                try? await Task.sleep(for: Self.hoverExitDelay)
+                guard !Task.isCancelled, let self else { return }
+                // Cleared only once the pointer has stayed away, so a brief slip off the edge
+                // doesn't reopen a list that the 10-second timeout already folded up.
+                self.collapsedWhileHovered = false
+                self.hover.isExpanded = false
+            }
+            return
+        }
+        guard !collapsedWhileHovered else { return }
+        hover.isExpanded = true
+        collapseTask = Task { [weak self] in
+            try? await Task.sleep(for: Self.hoverCollapseDelay)
+            guard !Task.isCancelled, let self else { return }
+            self.collapsedWhileHovered = true
+            self.hover.isExpanded = false
+        }
+    }
+
     /// Restores the saved position, keeping the edge nearest the screen border fixed as rows come and go.
     private func place() {
         guard dragStart == nil else { return }
@@ -185,10 +222,16 @@ final class SessionWidgetController {
                                                                              : resizeStart.anchor.y - size.height))
             return
         }
+        guard let origin = restingOrigin(for: size) else { return }
+        panel.setFrameOrigin(origin)
+    }
+
+    /// Keeps the corner nearest the screen edge fixed as the widget grows and shrinks.
+    private func restingOrigin(for size: CGSize) -> CGPoint? {
         let saved = UserDefaults.standard.string(forKey: Self.frameKey).map(NSRectFromString)
         let screen = saved.flatMap { rect in NSScreen.screens.first { $0.frame.intersects(rect) } }
             ?? NSScreen.main
-        guard let screen else { return }
+        guard let screen else { return nil }
         let visible = screen.visibleFrame
         // The widget may cover the Dock but not the menu bar.
         var allowed = screen.frame
@@ -205,6 +248,6 @@ final class SessionWidgetController {
         }
         origin.x = min(max(origin.x, allowed.minX), allowed.maxX - size.width)
         origin.y = min(max(origin.y, allowed.minY), allowed.maxY - size.height)
-        panel.setFrameOrigin(origin)
+        return origin
     }
 }

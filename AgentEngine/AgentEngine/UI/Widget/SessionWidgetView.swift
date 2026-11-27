@@ -1,14 +1,29 @@
+import Combine
 import SwiftUI
+
+/// Hover over the floating panel. Owned by the window controller, because the panel never becomes
+/// the active app and SwiftUI's own hover tracking doesn't run there.
+@MainActor
+final class WidgetHoverState: ObservableObject {
+    /// Set by the window controller: true while the pointer is over the list, false again after it
+    /// leaves or after the list has stayed open for 10 seconds.
+    @Published var isExpanded = false
+}
 
 struct SessionWidgetView: View {
     static let baseWidth: CGFloat = 280
 
     @EnvironmentObject private var store: SessionStore
     @EnvironmentObject private var usage: UsageStore
+    @EnvironmentObject private var hover: WidgetHoverState
+    @Environment(\.accessibilityReduceMotion) private var reduceMotion
     @AppStorage(SessionWidgetController.scaleKey) private var scale = 1.0
+    @AppStorage(SessionWidgetController.collapsesAutomaticallyKey) private var collapsesAutomatically = false
     let onSelect: (AgentSession) -> Void
     let onDragChanged: () -> Void
     let onDragEnded: () -> Void
+
+    private var isExpanded: Bool { !collapsesAutomatically || hover.isExpanded }
 
     var body: some View {
         // The countdown only moves if the view redraws; one tick a second while a limit is exhausted.
@@ -23,29 +38,43 @@ struct SessionWidgetView: View {
 
     private func content(now: Date) -> some View {
         let scale = CGFloat(self.scale)
+        let expanded = isExpanded
         return VStack(alignment: .leading, spacing: 2 * scale) {
             ForEach(store.sortedSessions) { session in
                 SessionRow(session: session,
                            limitText: usage.limitText(for: session.id, now: now),
                            countdownText: usage.countdownText(for: session.id, now: now),
                            detailText: usage.detailText(for: session.id, now: now),
+                           isCompact: !expanded,
                            action: { onSelect(session) },
                            onMarkHandled: session.needsAction ? { store.markHandled(session.id) } : nil)
             }
         }
         .padding(6 * scale)
-        .frame(width: Self.baseWidth * scale)
+        .frame(width: Self.baseWidth * scale, alignment: .leading)
         .environment(\.widgetScale, scale)
+        .animation(reduceMotion ? nil : .easeInOut(duration: SessionWidgetController.hoverAnimationDuration), value: expanded)
         .background(.regularMaterial, in: RoundedRectangle(cornerRadius: 14 * scale, style: .continuous))
         .overlay {
             RoundedRectangle(cornerRadius: 14 * scale, style: .continuous)
                 .strokeBorder(.white.opacity(0.12))
         }
+        .clipShape(RoundedRectangle(cornerRadius: 14 * scale, style: .continuous))
         .simultaneousGesture(
             DragGesture(minimumDistance: 3)
                 .onChanged { _ in onDragChanged() }
                 .onEnded { _ in onDragEnded() }
         )
+    }
+}
+
+private extension View {
+    /// Hides one text line by clipping it away, so the glyphs keep their size instead of being squeezed.
+    func lineVisible(_ visible: Bool, height: CGFloat) -> some View {
+        fixedSize(horizontal: false, vertical: true)
+            .frame(height: visible ? height : 0, alignment: .top)
+            .clipped()
+            .opacity(visible ? 1 : 0)
     }
 }
 
@@ -69,6 +98,8 @@ struct SessionRow: View {
     var countdownText: String?
     /// Context and weekly usage, shown on its own line.
     var detailText: String?
+    /// Icon, name and status on one line. The menu-bar list is never compact.
+    var isCompact = false
     let action: () -> Void
     var onMarkHandled: (() -> Void)?
     var onRemove: (() -> Void)?
@@ -82,28 +113,35 @@ struct SessionRow: View {
                 HStack(spacing: 10 * scale) {
                     ProviderIcon(provider: session.id.providerID)
                     VStack(alignment: .leading, spacing: 1 * scale) {
-                        Text(session.projectName)
-                            .font(.system(size: 12 * scale, weight: .semibold))
-                            .lineLimit(1)
+                        HStack(spacing: 6 * scale) {
+                            Text(session.projectName)
+                                .font(.system(size: 12 * scale, weight: .semibold))
+                                .lineLimit(1)
+                            Text(session.state.displayName)
+                                .font(.system(size: 11 * scale))
+                                .foregroundStyle(.secondary)
+                                .lineLimit(1)
+                                .fixedSize()
+                                .frame(width: isCompact ? nil : 0, alignment: .leading)
+                                .clipped()
+                                .opacity(isCompact ? 1 : 0)
+                        }
                         subtitle
                             .font(.system(size: 11 * scale))
                             .foregroundStyle(.secondary)
                             .lineLimit(1)
                             .help(countdownText.map { "The 5-hour usage limit is full. It resets in \($0)." } ?? "")
+                            .lineVisible(!isCompact, height: 15 * scale)
                         if let detailText {
                             Text(detailText)
                                 .font(.system(size: 10 * scale))
                                 .foregroundStyle(.tertiary)
                                 .lineLimit(1)
+                                .lineVisible(!isCompact, height: 13 * scale)
                         }
                     }
                     Spacer(minLength: 4 * scale)
-                    if session.needsAction {
-                        AttentionDot(color: session.state == .failed ? .red : .orange,
-                                     isBlinking: !session.isAcknowledged)
-                    } else if session.state == .completed {
-                        AttentionDot(color: .green, isBlinking: false)
-                    }
+                    attention
                 }
                 .contentShape(Rectangle())
             }
@@ -111,7 +149,7 @@ struct SessionRow: View {
             .accessibilityLabel(accessibilityLabel)
             .accessibilityHint("Opens the terminal running this agent")
 
-            if isHovered {
+            if isHovered, !isCompact {
                 if let onMarkHandled, session.state != .idle {
                     RowActionButton(systemImage: "checkmark.circle", help: "Mark handled", action: onMarkHandled)
                 }
@@ -125,6 +163,15 @@ struct SessionRow: View {
         .background(isHovered ? Color.primary.opacity(0.08) : .clear,
                     in: RoundedRectangle(cornerRadius: 8 * scale, style: .continuous))
         .onHover { isHovered = $0 }
+    }
+
+    @ViewBuilder private var attention: some View {
+        if session.needsAction {
+            AttentionDot(color: session.state == .failed ? .red : .orange,
+                         isBlinking: !session.isAcknowledged)
+        } else if session.state == .completed {
+            AttentionDot(color: .green, isBlinking: false)
+        }
     }
 
     /// With the 5-hour limit full, the countdown takes the percentage's place and keeps its own color.
