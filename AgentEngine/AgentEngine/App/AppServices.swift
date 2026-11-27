@@ -7,6 +7,7 @@ final class AppServices {
     let store: SessionStore
     let usage = UsageStore()
     private var widget: SessionWidgetController?
+    private var sounds: AlertSoundPlayer?
     private var watcher: EventInboxWatcher?
     private var expiryTimer: Timer?
     private var exitCheckTimer: Timer?
@@ -28,6 +29,9 @@ final class AppServices {
         }
 
         widget = SessionWidgetController(store: store, usage: usage)
+        let sounds = AlertSoundPlayer()
+        self.sounds = sounds
+        store.onStateChange = { sounds.play(for: $0) }
         watcher = EventInboxWatcher(inbox: EventInbox()) { [store] event in store.receive(event) }
         watcher?.start()
         usage.start()

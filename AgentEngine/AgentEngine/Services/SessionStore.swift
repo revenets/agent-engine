@@ -13,6 +13,10 @@ final class SessionStore: ObservableObject {
     static let runningTimeout: TimeInterval = 30 * 60
     static let sessionLifetime: TimeInterval = 12 * 60 * 60
     private static let saveDelay: Duration = .seconds(1)
+    private static let alertFreshness: TimeInterval = 60
+
+    /// Called when an event moves a session into a new state or raises a fresh alert.
+    var onStateChange: ((AgentSessionState) -> Void)?
 
     @Published private(set) var sessions: [SessionKey: AgentSession] = [:] {
         didSet { scheduleSave() }
@@ -47,7 +51,7 @@ final class SessionStore: ObservableObject {
         aggregator.globalState(for: sessions.values)
     }
     
-    func receive(_ event: AgentEvent) {
+    func receive(_ event: AgentEvent, now: Date = .now) {
         guard event.schemaVersion == 1 else { return }
         
         let key = SessionKey(providerID: event.providerID, externalSessionID: event.externalSessionID)
@@ -61,7 +65,15 @@ final class SessionStore: ObservableObject {
             return
         }
         endedAt[key] = nil
-        sessions[key] = reducer.reduce(sessions[key], event: event)
+        let previous = sessions[key]
+        let updated = reducer.reduce(previous, event: event)
+        sessions[key] = updated
+
+        let isNewAlert = [.attentionRequired, .approvalRequired, .failed, .turnCompleted].contains(event.type)
+        // Events replayed from the inbox after a restart are old news.
+        if isNewAlert || updated.state != previous?.state, now.timeIntervalSince(event.timestamp) < Self.alertFreshness {
+            onStateChange?(updated.state)
+        }
     }
     
     /// Called when the user opens a session's terminal: a finished turn is cleared, an open request stops blinking.

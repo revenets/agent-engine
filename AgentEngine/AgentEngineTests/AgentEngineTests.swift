@@ -169,6 +169,20 @@ final class AgentEngineTests: XCTestCase {
         XCTAssertEqual(store.sessions.values.first?.lastEventID, event.id)
     }
 
+    func testStoreReportsFreshStateChangesOnly() {
+        let store = SessionStore()
+        var reported: [AgentSessionState] = []
+        store.onStateChange = { reported.append($0) }
+        let start = Date(timeIntervalSince1970: 1_700_000_100)
+
+        store.receive(makeEvent(type: .workStarted, timestamp: start), now: start)
+        store.receive(makeEvent(type: .progress, timestamp: start + 1), now: start + 1)
+        store.receive(makeEvent(type: .turnCompleted, timestamp: start + 2), now: start + 2)
+        store.receive(makeEvent(type: .failed, timestamp: start + 3), now: start + 600)
+
+        XCTAssertEqual(reported, [.running, .completed])
+    }
+
     func testStoreRejectsOlderEvents() {
         let store = SessionStore()
         let newer = makeEvent(type: .workStarted, timestamp: Date(timeIntervalSince1970: 1_700_000_200))

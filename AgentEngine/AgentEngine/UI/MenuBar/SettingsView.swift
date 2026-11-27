@@ -11,6 +11,7 @@ import SwiftUI
 
 struct SettingsView: View {
     @AppStorage(SessionWidgetController.visibilityKey) private var widgetVisible = true
+    @AppStorage(AlertSoundPlayer.enabledKey) private var soundsEnabled = true
     @State private var launchAtLogin = SMAppService.mainApp.status == .enabled
     @State private var launchAtLoginError: String?
     
@@ -27,6 +28,7 @@ struct SettingsView: View {
                     Text(launchAtLoginError).font(.caption).foregroundStyle(.red)
                 }
                 Toggle("Show floating agent list", isOn: $widgetVisible)
+                Toggle("Play sounds when an agent finishes, needs you or fails", isOn: $soundsEnabled)
                 LabeledContent("Agent list position and size") {
                     Button("Reset") {
                         NotificationCenter.default.post(name: SessionWidgetController.resetPositionNotification, object: nil)
