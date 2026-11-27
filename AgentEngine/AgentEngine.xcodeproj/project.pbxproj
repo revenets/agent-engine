@@ -191,6 +191,8 @@
 			hasScannedForEncodings = 0;
 			knownRegions = (
 				en,
+				de,
+				uk,
 				Base,
 			);
 			mainGroup = 4BAC012D3049E7E1002B998F;
@@ -403,6 +405,7 @@
 				ENABLE_HARDENED_RUNTIME = YES;
 				ENABLE_PREVIEWS = YES;
 				GENERATE_INFOPLIST_FILE = YES;
+				INFOPLIST_FILE = Config/AppInfo.plist;
 				INFOPLIST_KEY_LSUIElement = YES;
 				INFOPLIST_KEY_NSAppleEventsUsageDescription = "Agent Engine selects the Terminal or iTerm2 tab an agent is running in when you click it.";
 				INFOPLIST_KEY_NSHumanReadableCopyright = "";
@@ -438,6 +441,7 @@
 				ENABLE_HARDENED_RUNTIME = YES;
 				ENABLE_PREVIEWS = YES;
 				GENERATE_INFOPLIST_FILE = YES;
+				INFOPLIST_FILE = Config/AppInfo.plist;
 				INFOPLIST_KEY_LSUIElement = YES;
 				INFOPLIST_KEY_NSAppleEventsUsageDescription = "Agent Engine selects the Terminal or iTerm2 tab an agent is running in when you click it.";
 				INFOPLIST_KEY_NSHumanReadableCopyright = "";

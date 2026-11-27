@@ -22,7 +22,7 @@ nonisolated struct HookConfigurator {
 
         var errorDescription: String? {
             switch self {
-            case .unreadable(let url): "\(url.path) is not valid JSON, so it was left unchanged."
+            case .unreadable(let url): AppLanguage.current.string("%@ is not valid JSON, so it was left unchanged.", url.path)
             }
         }
     }

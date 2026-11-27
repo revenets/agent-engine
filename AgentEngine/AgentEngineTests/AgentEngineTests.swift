@@ -285,6 +285,46 @@ final class AgentEngineTests: XCTestCase {
         XCTAssertEqual(store.sortedSessions.map(\.id.providerID), [.codex, .claude])
     }
 
+    func testSettingsLanguageSwitchesBetweenEnglishGermanAndUkrainian() {
+        let defaults = UserDefaults.standard
+        let stored = defaults.string(forKey: AppLanguage.storageKey)
+        let appleLanguages = defaults.object(forKey: "AppleLanguages")
+        defer {
+            if let stored {
+                defaults.set(stored, forKey: AppLanguage.storageKey)
+            } else {
+                defaults.removeObject(forKey: AppLanguage.storageKey)
+            }
+            if let appleLanguages {
+                defaults.set(appleLanguages, forKey: "AppleLanguages")
+            } else {
+                defaults.removeObject(forKey: "AppleLanguages")
+            }
+            AppLanguage.applyStored()
+            if let appleLanguages {
+                defaults.set(appleLanguages, forKey: "AppleLanguages")
+            } else {
+                defaults.removeObject(forKey: "AppleLanguages")
+            }
+        }
+
+        AppLanguage.uk.apply()
+        XCTAssertEqual(localized("General"), "Загальні")
+        XCTAssertEqual(AppLanguage.uk.string("General"), "Загальні")
+        XCTAssertEqual(AppLanguage.uk.string("Language"), "Мова")
+        XCTAssertEqual(AppLanguage.uk.string("Connected · %@", "/tmp/hooks.json"), "Підключено · /tmp/hooks.json")
+        AppLanguage.de.apply()
+        XCTAssertEqual(localized("General"), "Allgemein")
+        XCTAssertEqual(AppLanguage.de.string("Language"), "Sprache")
+        AppLanguage.en.apply()
+        XCTAssertEqual(localized("General"), "General")
+        XCTAssertEqual(AppLanguage.en.string("Language"), "Language")
+    }
+
+    private func localized(_ key: String) -> String {
+        Bundle.main.localizedString(forKey: key, value: key, table: nil)
+    }
+
 }
 
 private extension AgentEngineTests {

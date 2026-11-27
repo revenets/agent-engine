@@ -13,6 +13,7 @@ struct SettingsView: View {
     @AppStorage(SessionWidgetController.visibilityKey) private var widgetVisible = true
     @AppStorage(AlertSoundPlayer.enabledKey) private var soundsEnabled = true
     @AppStorage(SessionWidgetController.collapsesAutomaticallyKey) private var collapsesAutomatically = false
+    @AppStorage(AppLanguage.storageKey) private var languageCode = AppLanguage.system.rawValue
     @State private var launchAtLogin = SMAppService.mainApp.status == .enabled
     @State private var launchAtLoginError: String?
     
@@ -20,34 +21,45 @@ struct SettingsView: View {
         Bundle.main.bundlePath.hasPrefix("/Applications/")
     }
     
+    private var language: AppLanguage {
+        AppLanguage(rawValue: languageCode) ?? .system
+    }
+
     var body: some View {
         Form {
-            Section("General") {
-                Toggle("Launch at login", isOn: $launchAtLogin)
+            Section {
+                Picker(language.string("Language"), selection: languageSelection) {
+                    ForEach(AppLanguage.allCases) { option in
+                        Text(verbatim: option.menuTitle(shownIn: language)).tag(option.rawValue)
+                    }
+                }
+                Toggle(language.string("Launch at login"), isOn: $launchAtLogin)
                     .onChange(of: launchAtLogin) { _, enabled in setLaunchAtLogin(enabled) }
                 if let launchAtLoginError {
-                    Text(launchAtLoginError).font(.caption).foregroundStyle(.red)
+                    Text(verbatim: launchAtLoginError).font(.caption).foregroundStyle(.red)
                 }
-                Toggle("Show floating agent list", isOn: $widgetVisible)
-                Toggle("Collapse the agent list automatically", isOn: $collapsesAutomatically)
-                    .help("Keeps the list collapsed to the name and status, and expands it while the pointer is over it.")
-                Toggle("Play sounds when an agent finishes, needs you or fails", isOn: $soundsEnabled)
-                LabeledContent("Agent list position and size") {
-                    Button("Reset") {
+                Toggle(language.string("Show floating agent list"), isOn: $widgetVisible)
+                Toggle(language.string("Collapse the agent list automatically"), isOn: $collapsesAutomatically)
+                    .help(Text(verbatim: language.string("Keeps the list collapsed to the name and status, and expands it while the pointer is over it.")))
+                Toggle(language.string("Play sounds when an agent finishes, needs you or fails"), isOn: $soundsEnabled)
+                LabeledContent(language.string("Agent list position and size")) {
+                    Button(language.string("Reset")) {
                         NotificationCenter.default.post(name: SessionWidgetController.resetPositionNotification, object: nil)
                     }
                 }
+            } header: {
+                Text(verbatim: language.string("General"))
             }
             
             Section {
-                IntegrationRow(title: "Claude Code", configurator: .claude())
-                IntegrationRow(title: "Codex CLI", configurator: .codex(),
-                               note: "After connecting, run /hooks in Codex once and trust the Agent Engine hooks.")
+                IntegrationRow(title: "Claude Code", configurator: .claude(), language: language)
+                IntegrationRow(title: "Codex CLI", configurator: .codex(), language: language,
+                               note: language.string("After connecting, run /hooks in Codex once and trust the Agent Engine hooks."))
             } header: {
-                Text("Agents")
+                Text(verbatim: language.string("Agents"))
             } footer: {
                 if !isInstalled {
-                    Text("This copy runs from \(Bundle.main.bundlePath). Hooks point at the app that connects them, so connect from the copy installed in /Applications.")
+                    Text(verbatim: language.string("This copy runs from %@. Hooks point at the app that connects them, so connect from the copy installed in /Applications.", Bundle.main.bundlePath))
                         .font(.caption)
                         .foregroundStyle(.orange)
                 }
@@ -55,12 +67,12 @@ struct SettingsView: View {
             
             Section {
                 ForEach(EditorBridge.Editor.allCases.filter { $0.applicationURL != nil }) { editor in
-                    EditorBridgeRow(editor: editor)
+                    EditorBridgeRow(editor: editor, language: language)
                 }
             } header: {
-                Text("Editor terminals")
+                Text(verbatim: language.string("Editor terminals"))
             } footer: {
-                Text("A small companion extension lets Agent Engine jump to the exact window and terminal tab inside the editor.")
+                Text(verbatim: language.string("A small companion extension lets Agent Engine jump to the exact window and terminal tab inside the editor."))
                     .font(.caption)
                     .foregroundStyle(.secondary)
             }
@@ -68,6 +80,16 @@ struct SettingsView: View {
         .formStyle(.grouped)
         .frame(width: 480)
         .fixedSize(horizontal: false, vertical: true)
+    }
+
+    private var languageSelection: Binding<String> {
+        Binding {
+            languageCode
+        } set: { newValue in
+            guard let language = AppLanguage(rawValue: newValue) else { return }
+            language.apply()
+            languageCode = newValue
+        }
     }
     
     private func setLaunchAtLogin(_ enabled: Bool) {
@@ -87,6 +109,7 @@ struct SettingsView: View {
 
 private struct EditorBridgeRow: View {
     let editor: EditorBridge.Editor
+    let language: AppLanguage
     
     @State private var isInstalled = false
     @State private var isInstalling = false
@@ -96,8 +119,8 @@ private struct EditorBridgeRow: View {
     var body: some View {
         HStack(alignment: .firstTextBaseline) {
             VStack(alignment: .leading, spacing: 3) {
-                Text(editor.displayName)
-                Text(isInstalled ? "Extension installed" : "Extension not installed")
+                Text(verbatim: editor.displayName)
+                Text(verbatim: language.string(isInstalled ? "Extension installed" : "Extension not installed"))
                     .font(.caption).foregroundStyle(.secondary)
                 if let message {
                     Text(message).font(.caption).foregroundStyle(isError ? .red : .secondary)
@@ -107,7 +130,7 @@ private struct EditorBridgeRow: View {
             if isInstalling {
                 ProgressView().controlSize(.small)
             } else {
-                Button(isInstalled ? "Reinstall" : "Install") { install() }
+                Button(language.string(isInstalled ? "Reinstall" : "Install")) { install() }
             }
         }
         .onAppear { isInstalled = EditorBridge.isExtensionInstalled(in: editor) }
@@ -124,7 +147,7 @@ private struct EditorBridgeRow: View {
             switch result {
             case .success:
                 isError = false
-                message = "Reload open \(editor.displayName) windows if it doesn’t pick up the extension."
+                message = language.string("Reload open %@ windows if it doesn’t pick up the extension.", editor.displayName)
             case .failure(let error):
                 isError = true
                 message = error.localizedDescription
@@ -136,6 +159,7 @@ private struct EditorBridgeRow: View {
 private struct IntegrationRow: View {
     let title: String
     let configurator: HookConfigurator
+    let language: AppLanguage
     var note: String?
     
     @State private var status: HookConfigurator.Status = .notConnected
@@ -144,10 +168,10 @@ private struct IntegrationRow: View {
     var body: some View {
         HStack(alignment: .firstTextBaseline) {
             VStack(alignment: .leading, spacing: 3) {
-                Text(title)
-                Text(statusText).font(.caption).foregroundStyle(.secondary)
+                Text(verbatim: title)
+                Text(verbatim: statusText).font(.caption).foregroundStyle(.secondary)
                 if let note, status == .connected {
-                    Text(note).font(.caption).foregroundStyle(.secondary)
+                    Text(verbatim: note).font(.caption).foregroundStyle(.secondary)
                 }
                 if let errorMessage {
                     Text(errorMessage).font(.caption).foregroundStyle(.red)
@@ -155,10 +179,10 @@ private struct IntegrationRow: View {
             }
             Spacer()
             if status != .notConnected {
-                Button("Disconnect") { perform(configurator.disconnect) }
+                Button(language.string("Disconnect")) { perform(configurator.disconnect) }
             }
             if status != .connected {
-                Button(connectTitle) { perform(configurator.connect) }
+                Button(language.string(connectTitle)) { perform(configurator.connect) }
             }
         }
         .onAppear { status = configurator.status() }
@@ -166,10 +190,10 @@ private struct IntegrationRow: View {
     
     private var statusText: String {
         switch status {
-        case .connected: "Connected · \(configurator.configURL.path)"
-        case .outdated: "Hooks are from an older version of Agent Engine"
-        case .needsRepair: "Hooks point at a different copy of Agent Engine"
-        case .notConnected: "Not connected"
+        case .connected: language.string("Connected · %@", configurator.configURL.path)
+        case .outdated: language.string("Hooks are from an older version of Agent Engine")
+        case .needsRepair: language.string("Hooks point at a different copy of Agent Engine")
+        case .notConnected: language.string("Not connected")
         }
     }
     

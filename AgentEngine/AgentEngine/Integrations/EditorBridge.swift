@@ -128,8 +128,8 @@ nonisolated enum EditorBridge {
 
         var errorDescription: String? {
             switch self {
-            case .editorNotFound(let name): "\(name) is not installed."
-            case .commandFailed(let output): "Installation failed: \(output)"
+            case .editorNotFound(let name): AppLanguage.current.string("%@ is not installed.", name)
+            case .commandFailed(let output): AppLanguage.current.string("Installation failed: %@", output)
             }
         }
     }

@@ -13,6 +13,7 @@ struct AgentEngineApp: App {
     private let services: AppServices
 
     init() {
+        AppLanguage.applyStored()
         let services = AppServices()
         self.services = services
         _store = StateObject(wrappedValue: services.store)

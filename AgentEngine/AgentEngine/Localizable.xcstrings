@@ -1,0 +1,192 @@
+{
+  "sourceLanguage" : "en",
+  "strings" : {
+    "%@ is not installed." : {
+      "localizations" : {
+        "de" : { "stringUnit" : { "state" : "translated", "value" : "%1$@ ist nicht installiert." } },
+        "uk" : { "stringUnit" : { "state" : "translated", "value" : "%1$@ не встановлено." } }
+      }
+    },
+    "%@ is not valid JSON, so it was left unchanged." : {
+      "localizations" : {
+        "de" : { "stringUnit" : { "state" : "translated", "value" : "%1$@ ist kein gültiges JSON und wurde nicht verändert." } },
+        "uk" : { "stringUnit" : { "state" : "translated", "value" : "%1$@ не є коректним JSON, тож його не змінено." } }
+      }
+    },
+    "A small companion extension lets Agent Engine jump to the exact window and terminal tab inside the editor." : {
+      "localizations" : {
+        "de" : { "stringUnit" : { "state" : "translated", "value" : "Eine kleine Erweiterung lässt Agent Engine zum passenden Fenster und Terminal-Tab im Editor wechseln." } },
+        "uk" : { "stringUnit" : { "state" : "translated", "value" : "Невелике розширення дає змогу Agent Engine переходити до потрібного вікна й вкладки термінала в редакторі." } }
+      }
+    },
+    "After connecting, run /hooks in Codex once and trust the Agent Engine hooks." : {
+      "localizations" : {
+        "de" : { "stringUnit" : { "state" : "translated", "value" : "Nach dem Verbinden in Codex einmal /hooks ausführen und den Agent-Engine-Hooks vertrauen." } },
+        "uk" : { "stringUnit" : { "state" : "translated", "value" : "Після підключення виконайте /hooks у Codex один раз і довіртеся хукам Agent Engine." } }
+      }
+    },
+    "Agent list position and size" : {
+      "localizations" : {
+        "de" : { "stringUnit" : { "state" : "translated", "value" : "Position und Größe der Agentenliste" } },
+        "uk" : { "stringUnit" : { "state" : "translated", "value" : "Положення та розмір списку агентів" } }
+      }
+    },
+    "Agents" : {
+      "localizations" : {
+        "de" : { "stringUnit" : { "state" : "translated", "value" : "Agenten" } },
+        "uk" : { "stringUnit" : { "state" : "translated", "value" : "Агенти" } }
+      }
+    },
+    "Collapse the agent list automatically" : {
+      "localizations" : {
+        "de" : { "stringUnit" : { "state" : "translated", "value" : "Agentenliste automatisch einklappen" } },
+        "uk" : { "stringUnit" : { "state" : "translated", "value" : "Автоматично згортати список агентів" } }
+      }
+    },
+    "Connect" : {
+      "localizations" : {
+        "de" : { "stringUnit" : { "state" : "translated", "value" : "Verbinden" } },
+        "uk" : { "stringUnit" : { "state" : "translated", "value" : "Підключити" } }
+      }
+    },
+    "Connected · %@" : {
+      "localizations" : {
+        "de" : { "stringUnit" : { "state" : "translated", "value" : "Verbunden · %1$@" } },
+        "uk" : { "stringUnit" : { "state" : "translated", "value" : "Підключено · %1$@" } }
+      }
+    },
+    "Disconnect" : {
+      "localizations" : {
+        "de" : { "stringUnit" : { "state" : "translated", "value" : "Trennen" } },
+        "uk" : { "stringUnit" : { "state" : "translated", "value" : "Від’єднати" } }
+      }
+    },
+    "Editor terminals" : {
+      "localizations" : {
+        "de" : { "stringUnit" : { "state" : "translated", "value" : "Editor-Terminals" } },
+        "uk" : { "stringUnit" : { "state" : "translated", "value" : "Термінали редактора" } }
+      }
+    },
+    "Extension installed" : {
+      "localizations" : {
+        "de" : { "stringUnit" : { "state" : "translated", "value" : "Erweiterung installiert" } },
+        "uk" : { "stringUnit" : { "state" : "translated", "value" : "Розширення встановлено" } }
+      }
+    },
+    "Extension not installed" : {
+      "localizations" : {
+        "de" : { "stringUnit" : { "state" : "translated", "value" : "Erweiterung nicht installiert" } },
+        "uk" : { "stringUnit" : { "state" : "translated", "value" : "Розширення не встановлено" } }
+      }
+    },
+    "General" : {
+      "localizations" : {
+        "de" : { "stringUnit" : { "state" : "translated", "value" : "Allgemein" } },
+        "uk" : { "stringUnit" : { "state" : "translated", "value" : "Загальні" } }
+      }
+    },
+    "Hooks are from an older version of Agent Engine" : {
+      "localizations" : {
+        "de" : { "stringUnit" : { "state" : "translated", "value" : "Die Hooks stammen aus einer älteren Version von Agent Engine" } },
+        "uk" : { "stringUnit" : { "state" : "translated", "value" : "Хуки з давнішої версії Agent Engine" } }
+      }
+    },
+    "Hooks point at a different copy of Agent Engine" : {
+      "localizations" : {
+        "de" : { "stringUnit" : { "state" : "translated", "value" : "Die Hooks zeigen auf eine andere Kopie von Agent Engine" } },
+        "uk" : { "stringUnit" : { "state" : "translated", "value" : "Хуки вказують на іншу копію Agent Engine" } }
+      }
+    },
+    "Install" : {
+      "localizations" : {
+        "de" : { "stringUnit" : { "state" : "translated", "value" : "Installieren" } },
+        "uk" : { "stringUnit" : { "state" : "translated", "value" : "Встановити" } }
+      }
+    },
+    "Installation failed: %@" : {
+      "localizations" : {
+        "de" : { "stringUnit" : { "state" : "translated", "value" : "Installation fehlgeschlagen: %1$@" } },
+        "uk" : { "stringUnit" : { "state" : "translated", "value" : "Не вдалося встановити: %1$@" } }
+      }
+    },
+    "Keeps the list collapsed to the name and status, and expands it while the pointer is over it." : {
+      "localizations" : {
+        "de" : { "stringUnit" : { "state" : "translated", "value" : "Zeigt nur Name und Status und klappt die Liste auf, solange der Zeiger darüber ist." } },
+        "uk" : { "stringUnit" : { "state" : "translated", "value" : "Показує лише назву й статус і розгортає список, поки вказівник над ним." } }
+      }
+    },
+    "Language" : {
+      "localizations" : {
+        "de" : { "stringUnit" : { "state" : "translated", "value" : "Sprache" } },
+        "uk" : { "stringUnit" : { "state" : "translated", "value" : "Мова" } }
+      }
+    },
+    "Launch at login" : {
+      "localizations" : {
+        "de" : { "stringUnit" : { "state" : "translated", "value" : "Beim Anmelden öffnen" } },
+        "uk" : { "stringUnit" : { "state" : "translated", "value" : "Запускати під час входу" } }
+      }
+    },
+    "Not connected" : {
+      "localizations" : {
+        "de" : { "stringUnit" : { "state" : "translated", "value" : "Nicht verbunden" } },
+        "uk" : { "stringUnit" : { "state" : "translated", "value" : "Не підключено" } }
+      }
+    },
+    "Play sounds when an agent finishes, needs you or fails" : {
+      "localizations" : {
+        "de" : { "stringUnit" : { "state" : "translated", "value" : "Ton abspielen, wenn ein Agent fertig ist, dich braucht oder fehlschlägt" } },
+        "uk" : { "stringUnit" : { "state" : "translated", "value" : "Відтворювати звук, коли агент завершив роботу, потребує вас або зазнав збою" } }
+      }
+    },
+    "Reinstall" : {
+      "localizations" : {
+        "de" : { "stringUnit" : { "state" : "translated", "value" : "Neu installieren" } },
+        "uk" : { "stringUnit" : { "state" : "translated", "value" : "Перевстановити" } }
+      }
+    },
+    "Reload open %@ windows if it doesn’t pick up the extension." : {
+      "localizations" : {
+        "de" : { "stringUnit" : { "state" : "translated", "value" : "Offene %1$@-Fenster neu laden, falls die Erweiterung nicht erkannt wird." } },
+        "uk" : { "stringUnit" : { "state" : "translated", "value" : "Перезавантажте відкриті вікна %1$@, якщо розширення не підхопилося." } }
+      }
+    },
+    "Repair" : {
+      "localizations" : {
+        "de" : { "stringUnit" : { "state" : "translated", "value" : "Reparieren" } },
+        "uk" : { "stringUnit" : { "state" : "translated", "value" : "Відновити" } }
+      }
+    },
+    "Reset" : {
+      "localizations" : {
+        "de" : { "stringUnit" : { "state" : "translated", "value" : "Zurücksetzen" } },
+        "uk" : { "stringUnit" : { "state" : "translated", "value" : "Скинути" } }
+      }
+    },
+    "System" : {
+      "localizations" : {
+        "de" : { "stringUnit" : { "state" : "translated", "value" : "System" } },
+        "uk" : { "stringUnit" : { "state" : "translated", "value" : "Як у системі" } }
+      }
+    },
+    "Show floating agent list" : {
+      "localizations" : {
+        "de" : { "stringUnit" : { "state" : "translated", "value" : "Schwebende Agentenliste anzeigen" } },
+        "uk" : { "stringUnit" : { "state" : "translated", "value" : "Показувати плаваючий список агентів" } }
+      }
+    },
+    "This copy runs from %@. Hooks point at the app that connects them, so connect from the copy installed in /Applications." : {
+      "localizations" : {
+        "de" : { "stringUnit" : { "state" : "translated", "value" : "Diese Kopie läuft unter %1$@. Die Hooks zeigen auf die App, die sie verbunden hat. Verbinde sie daher über die Kopie in /Applications." } },
+        "uk" : { "stringUnit" : { "state" : "translated", "value" : "Ця копія запущена з %1$@. Хуки вказують на застосунок, який їх підключив, тож підключайте їх з копії в /Applications." } }
+      }
+    },
+    "Update" : {
+      "localizations" : {
+        "de" : { "stringUnit" : { "state" : "translated", "value" : "Aktualisieren" } },
+        "uk" : { "stringUnit" : { "state" : "translated", "value" : "Оновити" } }
+      }
+    }
+  },
+  "version" : "1.0"
+}
