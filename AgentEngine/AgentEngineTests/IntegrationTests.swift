@@ -365,6 +365,26 @@ final class UsageTests: XCTestCase {
         XCTAssertNil(UsageReport.fromClaudeStatusLine(["session_id": "s1", "context_window": ["used_percentage": NSNull()]]))
     }
 
+    func testExhaustedFiveHourWindowCountsDownToItsReset() {
+        let now = Date(timeIntervalSince1970: 1_000_000)
+        let exhausted = SessionUsage(providerID: .codex, sessionID: "account-limits",
+                                     fiveHour: .init(usedPercent: 100, resetsAt: now.addingTimeInterval(3600 + 5 * 60 + 9)),
+                                     sevenDay: .init(usedPercent: 41, resetsAt: now.addingTimeInterval(86_400)))
+        XCTAssertEqual(exhausted.fiveHourText(now: now), "5h 100%")
+        XCTAssertEqual(exhausted.fiveHourCountdown(now: now), "1:05:09")
+        XCTAssertEqual(exhausted.fiveHourCountdown(now: now.addingTimeInterval(3600 + 5 * 60 + 4)), "0:05")
+
+        let inUse = SessionUsage(providerID: .codex, sessionID: "account-limits",
+                                 fiveHour: .init(usedPercent: 99.4, resetsAt: now.addingTimeInterval(3600)))
+        XCTAssertEqual(inUse.fiveHourText(now: now), "5h 99%")
+        XCTAssertNil(inUse.fiveHourCountdown(now: now))
+
+        let live = SessionUsage(providerID: .claude, sessionID: "s1",
+                                fiveHour: .init(usedPercent: 100, resetsAt: Date.now.addingTimeInterval(90)))
+        XCTAssertTrue(live.showsFiveHourCountdown)
+        XCTAssertFalse(inUse.showsFiveHourCountdown)
+    }
+
     func testExpiredPlanWindowsAreHidden() {
         let past = Date(timeIntervalSinceNow: -60)
         let usage = SessionUsage(providerID: .claude, sessionID: "s1",

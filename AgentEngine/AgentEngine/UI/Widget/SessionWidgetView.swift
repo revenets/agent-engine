@@ -11,12 +11,24 @@ struct SessionWidgetView: View {
     let onDragEnded: () -> Void
 
     var body: some View {
+        // The countdown only moves if the view redraws; one tick a second while a limit is exhausted.
+        if usage.showsFiveHourCountdown {
+            TimelineView(.periodic(from: .now, by: 1)) { context in
+                content(now: context.date)
+            }
+        } else {
+            content(now: .now)
+        }
+    }
+
+    private func content(now: Date) -> some View {
         let scale = CGFloat(self.scale)
-        VStack(alignment: .leading, spacing: 2 * scale) {
+        return VStack(alignment: .leading, spacing: 2 * scale) {
             ForEach(store.sortedSessions) { session in
                 SessionRow(session: session,
-                           limitText: usage.limitText(for: session.id),
-                           detailText: usage.detailText(for: session.id),
+                           limitText: usage.limitText(for: session.id, now: now),
+                           countdownText: usage.countdownText(for: session.id, now: now),
+                           detailText: usage.detailText(for: session.id, now: now),
                            action: { onSelect(session) },
                            onMarkHandled: session.needsAction ? { store.markHandled(session.id) } : nil)
             }
@@ -53,7 +65,9 @@ struct SessionRow: View {
     let session: AgentSession
     /// The 5-hour plan window, shown before the status.
     var limitText: String?
-    /// Context and weekly usage, shown on a third line.
+    /// Time until an exhausted 5-hour window resets, shown in its own highlighted line.
+    var countdownText: String?
+    /// Context and weekly usage, shown on its own line.
     var detailText: String?
     let action: () -> Void
     var onMarkHandled: (() -> Void)?
@@ -71,10 +85,11 @@ struct SessionRow: View {
                         Text(session.projectName)
                             .font(.system(size: 12 * scale, weight: .semibold))
                             .lineLimit(1)
-                        Text(subtitle)
+                        subtitle
                             .font(.system(size: 11 * scale))
                             .foregroundStyle(.secondary)
                             .lineLimit(1)
+                            .help(countdownText.map { "The 5-hour usage limit is full. It resets in \($0)." } ?? "")
                         if let detailText {
                             Text(detailText)
                                 .font(.system(size: 10 * scale))
@@ -93,7 +108,7 @@ struct SessionRow: View {
                 .contentShape(Rectangle())
             }
             .buttonStyle(.plain)
-            .accessibilityLabel("\(session.projectName), \(session.id.providerID.displayName), \(session.state.displayName)")
+            .accessibilityLabel(accessibilityLabel)
             .accessibilityHint("Opens the terminal running this agent")
 
             if isHovered {
@@ -112,10 +127,20 @@ struct SessionRow: View {
         .onHover { isHovered = $0 }
     }
 
-    private var subtitle: String {
-        [limitText, session.state.displayName]
-            .compactMap { $0 }
-            .joined(separator: " · ")
+    /// With the 5-hour limit full, the countdown takes the percentage's place and keeps its own color.
+    private var subtitle: Text {
+        let status = Text(session.state.displayName)
+        guard let countdownText else {
+            return limitText.map { Text("\($0) · ") + status } ?? status
+        }
+        return Text("5h resets in \(countdownText)").foregroundStyle(.orange).fontWeight(.medium)
+            + Text(" · ") + status
+    }
+
+    private var accessibilityLabel: String {
+        var parts = [session.projectName, session.id.providerID.displayName, session.state.displayName]
+        if let countdownText { parts.append("5-hour limit resets in \(countdownText)") }
+        return parts.joined(separator: ", ")
     }
 }
 

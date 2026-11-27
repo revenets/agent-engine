@@ -23,22 +23,12 @@ struct MenuContentView: View {
             
             if sessions.isEmpty {
                 emptyState
-            } else {
-                VStack(spacing: 2) {
-                    ForEach(sessions) { session in
-                        SessionRow(
-                            session: session,
-                            limitText: usage.limitText(for: session.id),
-                            detailText: usage.detailText(for: session.id),
-                            action: {
-                                focusService.focus(session)
-                                store.acknowledge(session.id)
-                            },
-                            onMarkHandled: { store.markHandled(session.id) },
-                            onRemove: { store.remove(session.id) }
-                        )
-                    }
+            } else if usage.showsFiveHourCountdown {
+                TimelineView(.periodic(from: .now, by: 1)) { context in
+                    sessionList(sessions, now: context.date)
                 }
+            } else {
+                sessionList(sessions, now: .now)
             }
             #if DEBUG
             Divider().padding(.vertical, 6)
@@ -68,6 +58,25 @@ struct MenuContentView: View {
         .frame(width: 320, alignment: .leading)
     }
     
+    private func sessionList(_ sessions: [AgentSession], now: Date) -> some View {
+        VStack(spacing: 2) {
+            ForEach(sessions) { session in
+                SessionRow(
+                    session: session,
+                    limitText: usage.limitText(for: session.id, now: now),
+                    countdownText: usage.countdownText(for: session.id, now: now),
+                    detailText: usage.detailText(for: session.id, now: now),
+                    action: {
+                        focusService.focus(session)
+                        store.acknowledge(session.id)
+                    },
+                    onMarkHandled: { store.markHandled(session.id) },
+                    onRemove: { store.remove(session.id) }
+                )
+            }
+        }
+    }
+
     private func header(for sessions: [AgentSession]) -> some View {
         HStack(alignment: .firstTextBaseline) {
             Text("Agent Engine").font(.headline)

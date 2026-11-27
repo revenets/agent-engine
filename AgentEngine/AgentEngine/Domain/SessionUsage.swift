@@ -33,6 +33,24 @@ nonisolated struct SessionUsage: Codable, Equatable, Sendable {
     func fiveHourText(now: Date = .now) -> String? { Self.text("5h", fiveHour, now: now) }
     func sevenDayText(now: Date = .now) -> String? { Self.text("7d", sevenDay, now: now) }
 
+    /// Time left until the exhausted 5-hour window resets, e.g. "1:05:09". Nil while allowance remains.
+    func fiveHourCountdown(now: Date = .now) -> String? {
+        guard let fiveHour, fiveHour.resetsAt > now, fiveHour.usedPercent.rounded() >= 100 else { return nil }
+        return Self.countdown(until: fiveHour.resetsAt, now: now)
+    }
+
+    var showsFiveHourCountdown: Bool { fiveHourCountdown() != nil }
+
+    private static func countdown(until date: Date, now: Date) -> String {
+        let remaining = max(0, Int(date.timeIntervalSince(now)))
+        let hours = remaining / 3600
+        let minutes = remaining % 3600 / 60
+        let seconds = remaining % 60
+        return hours > 0
+            ? String(format: "%d:%02d:%02d", hours, minutes, seconds)
+            : String(format: "%d:%02d", minutes, seconds)
+    }
+
     private static func text(_ label: String, _ window: Window?, now: Date) -> String? {
         guard let window, window.resetsAt > now else { return nil }
         return "\(label) \(Int(window.usedPercent.rounded()))%"

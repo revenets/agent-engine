@@ -87,9 +87,19 @@ final class UsageStore: ObservableObject {
         if updatedLimits != planLimits { planLimits = updatedLimits }
     }
 
+    /// True while a provider's 5-hour window is exhausted, so the countdown can tick.
+    var showsFiveHourCountdown: Bool {
+        planLimits.values.contains { $0.showsFiveHourCountdown }
+    }
+
     /// The provider's 5-hour window, shown next to the session's status.
     func limitText(for key: SessionKey, now: Date = .now) -> String? {
         planLimits[key.providerID]?.fiveHourText(now: now)
+    }
+
+    /// Time until the provider's exhausted 5-hour window resets.
+    func countdownText(for key: SessionKey, now: Date = .now) -> String? {
+        planLimits[key.providerID]?.fiveHourCountdown(now: now)
     }
 
     /// The session's own context plus the provider's 7-day window, e.g. "61% context · 7d 69%".
