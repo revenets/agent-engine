@@ -80,6 +80,7 @@ struct SettingsView: View {
         .formStyle(.grouped)
         .frame(width: 480)
         .fixedSize(horizontal: false, vertical: true)
+        .background(SettingsSpaceAnchor())
     }
 
     private var languageSelection: Binding<String> {

@@ -45,8 +45,7 @@ struct MenuContentView: View {
             
             Divider().padding(.vertical, 6)
             MenuItemButton(title: "Settings…", shortcut: "⌘,") {
-                NSApp.activate(ignoringOtherApps: true)
-                openSettings()
+                SettingsWindow.openOnActiveSpace { openSettings() }
             }
             .keyboardShortcut(",", modifiers: .command)
             MenuItemButton(title: "Quit Agent Engine", shortcut: "⌘Q") {
@@ -56,6 +55,7 @@ struct MenuContentView: View {
         }
         .padding(6)
         .frame(width: 320, alignment: .leading)
+        .modifier(MenuPanelChrome())
     }
     
     private func sessionList(_ sessions: [AgentSession], now: Date) -> some View {
