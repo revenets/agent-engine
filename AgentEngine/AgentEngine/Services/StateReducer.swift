@@ -27,8 +27,22 @@ struct StateReducer {
         session.updatedAt = event.timestamp
         session.lastEventID = event.id
         let previousState = session.state
-        
+
+        if [.progress, .subagentProgress].contains(event.type), let tool = event.toolUseID {
+            if session.lastStartedToolID == tool { session.lastStartedToolID = nil }
+            // A parallel tool finished while the user is still being asked about another one.
+            if session.state == .approvalRequired, let pending = session.approvalToolID, pending != tool {
+                return session
+            }
+        }
+        if event.type != .toolStarted { session.approvalToolID = nil }
+        if [.sessionStarted, .workStarted, .turnCompleted, .failed, .handled].contains(event.type) {
+            session.lastStartedToolID = nil
+        }
+
         switch event.type {
+        case .toolStarted:
+            session.lastStartedToolID = event.toolUseID
         case .sessionStarted:
             session.state = .idle
         case .workStarted, .progress:
@@ -54,6 +68,7 @@ struct StateReducer {
             session.attentionReason = .turnCompleted
             session.waitingSince = event.timestamp
         case .approvalRequired:
+            session.approvalToolID = session.lastStartedToolID
             session.state = .approvalRequired
             session.attentionReason = .approval
             session.waitingSince = event.timestamp

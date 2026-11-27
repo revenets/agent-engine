@@ -40,13 +40,15 @@ final class HookEventMapperTests: XCTestCase {
         question["tool_name"] = "AskUserQuestion"
         var otherTool = payload("PreToolUse")
         otherTool["tool_name"] = "Bash"
+        otherTool["tool_use_id"] = "call_1"
         var elicitation = payload("Notification")
         elicitation["notification_type"] = "elicitation_dialog"
         var idle = payload("Notification")
         idle["notification_type"] = "idle_prompt"
 
         XCTAssertEqual(claude.event(from: question, terminal: nil)?.reason, .question)
-        XCTAssertNil(claude.event(from: otherTool, terminal: nil))
+        XCTAssertEqual(claude.event(from: otherTool, terminal: nil)?.type, .toolStarted)
+        XCTAssertEqual(claude.event(from: otherTool, terminal: nil)?.toolUseID, "call_1")
         XCTAssertEqual(claude.event(from: elicitation, terminal: nil)?.type, .attentionRequired)
         XCTAssertEqual(claude.event(from: idle, terminal: nil)?.type, .agentIdle)
     }

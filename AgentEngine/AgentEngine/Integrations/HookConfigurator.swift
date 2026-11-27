@@ -74,6 +74,7 @@ nonisolated struct HookConfigurator {
             events: [
                 HookEvent(name: "SessionStart"),
                 HookEvent(name: "UserPromptSubmit"),
+                HookEvent(name: "PreToolUse"),
                 HookEvent(name: "PostToolUse"),
                 HookEvent(name: "PermissionRequest"),
                 HookEvent(name: "PostModelRequest"),

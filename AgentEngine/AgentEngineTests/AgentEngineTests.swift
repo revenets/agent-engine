@@ -169,6 +169,35 @@ final class AgentEngineTests: XCTestCase {
         XCTAssertEqual(store.sessions.values.first?.lastEventID, event.id)
     }
 
+    func testApprovalSurvivesParallelToolFinishing() {
+        func event(_ type: AgentEventType, tool: String?) -> AgentEvent {
+            var event = makeEvent(type: type)
+            event.toolUseID = tool
+            return event
+        }
+        let reducer = StateReducer()
+        var session = reducer.reduce(nil, event: event(.workStarted, tool: nil))
+        session = reducer.reduce(session, event: event(.toolStarted, tool: "cat"))
+        session = reducer.reduce(session, event: event(.toolStarted, tool: "curl"))
+        session = reducer.reduce(session, event: event(.approvalRequired, tool: nil))
+
+        session = reducer.reduce(session, event: event(.progress, tool: "cat"))
+        XCTAssertEqual(session.state, .approvalRequired)
+
+        session = reducer.reduce(session, event: event(.progress, tool: "curl"))
+        XCTAssertEqual(session.state, .running)
+        XCTAssertNil(session.approvalToolID)
+    }
+
+    func testApprovalWithoutKnownToolClearsOnAnyProgress() {
+        let reducer = StateReducer()
+        var session = reducer.reduce(nil, event: makeEvent(type: .approvalRequired))
+        var progress = makeEvent(type: .progress)
+        progress.toolUseID = "other"
+        session = reducer.reduce(session, event: progress)
+        XCTAssertEqual(session.state, .running)
+    }
+
     func testStoreReportsFreshStateChangesOnly() {
         let store = SessionStore()
         var reported: [AgentSessionState] = []

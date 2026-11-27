@@ -24,6 +24,11 @@ struct AgentSession: Identifiable, Codable, Equatable, Sendable {
     var waitingSince: Date?
     var lastEventID: UUID?
     var isAcknowledged = false
+    /// The most recent tool that started and hasn't finished; a permission request is for that tool.
+    var lastStartedToolID: String?
+    /// While approval is pending, only this tool finishing means the request was answered;
+    /// other tools running in parallel can finish meanwhile.
+    var approvalToolID: String?
 
     var needsAction: Bool { state.needsAction }
 }

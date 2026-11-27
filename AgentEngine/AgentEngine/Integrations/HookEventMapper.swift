@@ -16,6 +16,7 @@ struct HookEventMapper {
         else { return nil }
 
         let cwd = payload["cwd"] as? String
+        let toolUseID = (payload["tool_use_id"] as? String).flatMap { $0.isEmpty ? nil : String($0.prefix(128)) }
         return AgentEvent(
             schemaVersion: 1,
             id: UUID(),
@@ -26,7 +27,8 @@ struct HookEventMapper {
             projectName: Self.projectName(for: cwd),
             workingDirectory: cwd,
             terminalContext: terminal(),
-            timestamp: now
+            timestamp: now,
+            toolUseID: toolUseID
         )
     }
 
@@ -35,7 +37,8 @@ struct HookEventMapper {
         case "SessionStart": (.sessionStarted, nil)
         case "UserPromptSubmit": (.workStarted, nil)
         case "PostToolUse": (Self.isSubagent(payload) ? .subagentProgress : .progress, nil)
-        case "PreToolUse": payload["tool_name"] as? String == "AskUserQuestion" ? (.attentionRequired, .question) : nil
+        case "PreToolUse":
+            payload["tool_name"] as? String == "AskUserQuestion" ? (.attentionRequired, .question) : (.toolStarted, nil)
         case "PermissionRequest": (.approvalRequired, .approval)
         case "Notification":
             switch payload["notification_type"] as? String {

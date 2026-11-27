@@ -8,6 +8,8 @@ enum AgentEventType: String, Codable, Sendable {
     case subagentProgress = "subagent_progress"
     /// The agent sat idle at its prompt; used to recover from interrupts that send no event.
     case agentIdle = "agent_idle"
+    /// A tool is about to run; remembered so a permission request can be tied to that tool.
+    case toolStarted = "tool_started"
     case attentionRequired = "attention_required"
     case approvalRequired = "approval_required"
     case turnCompleted = "turn_completed"
@@ -36,4 +38,6 @@ struct AgentEvent: Codable, Identifiable, Sendable {
     let workingDirectory: String?
     let terminalContext: TerminalContext?
     let timestamp: Date
+    /// The agent's opaque ID for the tool call behind `toolStarted` / `progress` events.
+    var toolUseID: String? = nil
 }
