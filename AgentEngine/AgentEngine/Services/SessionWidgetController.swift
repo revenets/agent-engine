@@ -32,7 +32,8 @@ final class SessionWidgetController {
 
         panel = NSPanel(contentRect: .zero, styleMask: [.borderless, .nonactivatingPanel],
                         backing: .buffered, defer: true)
-        panel.level = .floating
+        // Above the Dock, so the widget stays visible when placed beside or over it.
+        panel.level = NSWindow.Level(rawValue: Int(CGWindowLevelForKey(.dockWindow)) + 1)
         panel.acceptsMouseMovedEvents = true
         panel.isOpaque = false
         panel.backgroundColor = .clear
@@ -185,9 +186,13 @@ final class SessionWidgetController {
             return
         }
         let saved = UserDefaults.standard.string(forKey: Self.frameKey).map(NSRectFromString)
-        let screen = saved.flatMap { rect in NSScreen.screens.first { $0.visibleFrame.intersects(rect) } }
+        let screen = saved.flatMap { rect in NSScreen.screens.first { $0.frame.intersects(rect) } }
             ?? NSScreen.main
-        guard let visible = screen?.visibleFrame else { return }
+        guard let screen else { return }
+        let visible = screen.visibleFrame
+        // The widget may cover the Dock but not the menu bar.
+        var allowed = screen.frame
+        allowed.size.height = visible.maxY - allowed.minY
 
         var origin: CGPoint
         if let saved {
@@ -198,8 +203,8 @@ final class SessionWidgetController {
         } else {
             origin = CGPoint(x: visible.maxX - size.width - Self.margin, y: visible.maxY - size.height - Self.margin)
         }
-        origin.x = min(max(origin.x, visible.minX), visible.maxX - size.width)
-        origin.y = min(max(origin.y, visible.minY), visible.maxY - size.height)
+        origin.x = min(max(origin.x, allowed.minX), allowed.maxX - size.width)
+        origin.y = min(max(origin.y, allowed.minY), allowed.maxY - size.height)
         panel.setFrameOrigin(origin)
     }
 }
