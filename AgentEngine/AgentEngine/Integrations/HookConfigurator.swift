@@ -59,6 +59,8 @@ nonisolated struct HookConfigurator {
                 HookEvent(name: "Notification", matcher: "elicitation_dialog|idle_prompt"),
                 HookEvent(name: "Stop"),
                 HookEvent(name: "StopFailure"),
+                HookEvent(name: "SubagentStart"),
+                HookEvent(name: "SubagentStop"),
                 HookEvent(name: "SessionEnd"),
             ],
             managesStatusLine: true

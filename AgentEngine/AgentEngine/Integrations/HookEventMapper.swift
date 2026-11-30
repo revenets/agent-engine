@@ -17,6 +17,8 @@ struct HookEventMapper {
 
         let cwd = payload["cwd"] as? String
         let toolUseID = (payload["tool_use_id"] as? String).flatMap { $0.isEmpty ? nil : String($0.prefix(128)) }
+        let agentID = Self.agentID(payload)
+        if [.backgroundStarted, .backgroundStopped].contains(type), agentID == nil { return nil }
         return AgentEvent(
             schemaVersion: 1,
             id: UUID(),
@@ -28,7 +30,8 @@ struct HookEventMapper {
             workingDirectory: cwd,
             terminalContext: terminal(),
             timestamp: now,
-            toolUseID: toolUseID
+            toolUseID: toolUseID,
+            agentID: agentID
         )
     }
 
@@ -47,6 +50,8 @@ struct HookEventMapper {
             default: nil
             }
         case "Stop": (.turnCompleted, .turnCompleted)
+        case "SubagentStart": (.backgroundStarted, nil)
+        case "SubagentStop": (.backgroundStopped, nil)
         case "StopFailure": (.failed, .error)
         case "PostModelRequest":
             payload["status"] as? String == "failed" && !Self.isSubagent(payload) ? (.failed, .error) : nil
@@ -57,8 +62,15 @@ struct HookEventMapper {
     }
 
     private static func isSubagent(_ payload: [String: Any]) -> Bool {
-        guard let agentID = payload["agent_id"] as? String else { return false }
-        return !agentID.isEmpty
+        agentID(payload) != nil
+    }
+
+    /// Background skills are counted by this opaque id. Their descriptions are never read.
+    private static func agentID(_ payload: [String: Any]) -> String? {
+        guard let id = payload["agent_id"] as? String else { return nil }
+        let trimmed = id.trimmingCharacters(in: .whitespacesAndNewlines)
+        guard !trimmed.isEmpty else { return nil }
+        return String(trimmed.prefix(64))
     }
 
     static func projectName(for workingDirectory: String?) -> String {

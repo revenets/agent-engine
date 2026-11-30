@@ -44,8 +44,11 @@ struct StateReducer {
         case .toolStarted:
             session.lastStartedToolID = event.toolUseID
         case .sessionStarted:
+            session.backgroundAgentIDs = []
+            session.mainTurnFinished = false
             session.state = .idle
         case .workStarted, .progress:
+            session.mainTurnFinished = false
             session.state = .running
             session.attentionReason = nil
             session.waitingSince = nil
@@ -55,7 +58,17 @@ struct StateReducer {
                 session.attentionReason = nil
                 session.waitingSince = nil
             }
+        case .backgroundStarted:
+            if let id = event.agentID { session.backgroundAgentIDs.insert(id) }
+            guard !session.state.needsAction else { break }
+            session.state = .running
+            session.attentionReason = nil
+            session.waitingSince = nil
+        case .backgroundStopped:
+            if let id = event.agentID { session.backgroundAgentIDs.remove(id) }
+            settleFinishedTurn(&session, at: event.timestamp)
         case .agentIdle:
+            guard session.backgroundAgentIDs.isEmpty else { break }
             if session.state == .running || session.state == .disconnected {
                 session.state = .idle
             }
@@ -64,9 +77,8 @@ struct StateReducer {
             session.attentionReason = event.reason ?? .unknown
             session.waitingSince = event.timestamp
         case .turnCompleted:
-            session.state = .completed
-            session.attentionReason = .turnCompleted
-            session.waitingSince = event.timestamp
+            session.mainTurnFinished = true
+            settleFinishedTurn(&session, at: event.timestamp)
         case .approvalRequired:
             session.approvalToolID = session.lastStartedToolID
             session.state = .approvalRequired
@@ -77,6 +89,8 @@ struct StateReducer {
             session.attentionReason = .error
             session.waitingSince = nil
         case .sessionEnded, .handled:
+            session.backgroundAgentIDs = []
+            session.mainTurnFinished = false
             session.state = .idle
             session.attentionReason = nil
             session.waitingSince = nil
@@ -88,5 +102,19 @@ struct StateReducer {
         }
         
         return session
+    }
+
+    /// Done is withheld while a background skill is still running. A request that needs the user stays as it is.
+    private func settleFinishedTurn(_ session: inout AgentSession, at timestamp: Date) {
+        guard session.mainTurnFinished, !session.state.needsAction else { return }
+        if session.backgroundAgentIDs.isEmpty {
+            session.state = .completed
+            session.attentionReason = .turnCompleted
+            session.waitingSince = timestamp
+        } else {
+            session.state = .running
+            session.attentionReason = nil
+            session.waitingSince = nil
+        }
     }
 }

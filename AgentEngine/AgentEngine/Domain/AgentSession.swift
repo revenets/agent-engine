@@ -29,6 +29,45 @@ struct AgentSession: Identifiable, Codable, Equatable, Sendable {
     /// While approval is pending, only this tool finishing means the request was answered;
     /// other tools running in parallel can finish meanwhile.
     var approvalToolID: String?
+    /// Opaque ids of background skills still running. Empty for a session with none.
+    @DecodedDefault var backgroundAgentIDs: Set<String> = []
+    /// The main turn already stopped. Done waits until `backgroundAgentIDs` is empty.
+    @DecodedDefault var mainTurnFinished = false
 
     var needsAction: Bool { state.needsAction }
+    var backgroundTaskCount: Int { backgroundAgentIDs.count }
+}
+
+/// A Codable value that stays at its default when an older session file has no key for it.
+@propertyWrapper
+struct DecodedDefault<Value: Codable>: Codable {
+    var wrappedValue: Value
+
+    init(wrappedValue: Value) {
+        self.wrappedValue = wrappedValue
+    }
+
+    init(from decoder: Decoder) throws {
+        let container = try decoder.singleValueContainer()
+        wrappedValue = try container.decode(Value.self)
+    }
+
+    func encode(to encoder: Encoder) throws {
+        var container = encoder.singleValueContainer()
+        try container.encode(wrappedValue)
+    }
+}
+
+extension DecodedDefault: Equatable where Value: Equatable {
+    static func == (lhs: Self, rhs: Self) -> Bool { lhs.wrappedValue == rhs.wrappedValue }
+}
+
+extension KeyedDecodingContainer {
+    func decode(_ type: DecodedDefault<Set<String>>.Type, forKey key: Key) throws -> DecodedDefault<Set<String>> {
+        DecodedDefault(wrappedValue: try decodeIfPresent(Set<String>.self, forKey: key) ?? [])
+    }
+
+    func decode(_ type: DecodedDefault<Bool>.Type, forKey key: Key) throws -> DecodedDefault<Bool> {
+        DecodedDefault(wrappedValue: try decodeIfPresent(Bool.self, forKey: key) ?? false)
+    }
 }

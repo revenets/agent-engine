@@ -131,6 +131,53 @@ final class AgentEngineTests: XCTestCase {
         }
     }
 
+    func testBackgroundTasksHoldDoneUntilTheLastOneFinishes() {
+        let reducer = StateReducer()
+        let started = reducer.reduce(makeSession(state: .running), event: makeEvent(type: .backgroundStarted, agentID: "skill-a"))
+        XCTAssertEqual(started.backgroundTaskCount, 1)
+        XCTAssertEqual(started.state, .running)
+
+        let stoppedEarly = reducer.reduce(started, event: makeEvent(type: .turnCompleted))
+        XCTAssertEqual(stoppedEarly.state, .running)
+        XCTAssertTrue(stoppedEarly.mainTurnFinished)
+
+        let another = reducer.reduce(stoppedEarly, event: makeEvent(type: .backgroundStarted, agentID: "skill-b"))
+        XCTAssertEqual(another.backgroundTaskCount, 2)
+
+        let oneLeft = reducer.reduce(another, event: makeEvent(type: .backgroundStopped, agentID: "skill-a"))
+        XCTAssertEqual(oneLeft.state, .running)
+        XCTAssertEqual(oneLeft.backgroundTaskCount, 1)
+
+        let done = reducer.reduce(oneLeft, event: makeEvent(type: .backgroundStopped, agentID: "skill-b"))
+        XCTAssertEqual(done.state, .completed)
+        XCTAssertEqual(done.backgroundTaskCount, 0)
+    }
+
+    func testBackgroundTaskDoesNotHideARequestForTheUser() {
+        let reducer = StateReducer()
+        let waiting = reducer.reduce(
+            makeSession(state: .running),
+            event: makeEvent(type: .backgroundStarted, agentID: "skill-a")
+        )
+        let stillWaiting = reducer.reduce(waiting, event: makeEvent(type: .attentionRequired))
+        XCTAssertEqual(stillWaiting.state, .waiting)
+        XCTAssertEqual(stillWaiting.backgroundTaskCount, 1)
+
+        let finished = reducer.reduce(stillWaiting, event: makeEvent(type: .backgroundStopped, agentID: "skill-a"))
+        XCTAssertEqual(finished.state, .waiting)
+        XCTAssertEqual(finished.backgroundTaskCount, 0)
+    }
+
+    func testNewWorkClearsAFinishedTurnWhileABackgroundTaskRemains() {
+        let reducer = StateReducer()
+        var session = reducer.reduce(makeSession(state: .running), event: makeEvent(type: .backgroundStarted, agentID: "skill-a"))
+        session = reducer.reduce(session, event: makeEvent(type: .turnCompleted))
+        session = reducer.reduce(session, event: makeEvent(type: .workStarted))
+        session = reducer.reduce(session, event: makeEvent(type: .backgroundStopped, agentID: "skill-a"))
+        XCTAssertEqual(session.state, .running)
+        XCTAssertFalse(session.mainTurnFinished)
+    }
+
     func testSubagentProgressOnlyClearsApproval() {
         let reducer = StateReducer()
         XCTAssertEqual(reducer.reduce(makeSession(state: .approvalRequired), event: makeEvent(type: .subagentProgress)).state, .running)
@@ -147,6 +194,17 @@ final class AgentEngineTests: XCTestCase {
 
         store.receive(makeEvent(type: .subagentProgress, timestamp: Date(timeIntervalSince1970: 1_700_000_200)))
         XCTAssertEqual(store.sessions[event.sessionKey]?.isAcknowledged, true)
+    }
+
+    func testOldSessionFileDecodesWithoutBackgroundFields() throws {
+        let session = makeSession(state: .running)
+        var object = try XCTUnwrap(JSONSerialization.jsonObject(with: JSONEncoder().encode(session)) as? [String: Any])
+        object.removeValue(forKey: "backgroundAgentIDs")
+        object.removeValue(forKey: "mainTurnFinished")
+        let decoded = try JSONDecoder().decode(AgentSession.self, from: JSONSerialization.data(withJSONObject: object))
+        XCTAssertEqual(decoded.backgroundAgentIDs, [])
+        XCTAssertFalse(decoded.mainTurnFinished)
+        XCTAssertEqual(decoded.state, .running)
     }
 
     func testMenuBarIconShowsPlayWhileWorkingAndDotWhenSomeoneIsWaiting() {
@@ -373,7 +431,8 @@ private extension AgentEngineTests {
         externalSessionID: String = "test-session",
         reason: AttentionReason? = nil,
         timestamp: Date = Date(timeIntervalSince1970: 1_700_000_100),
-        id: UUID = UUID()
+        id: UUID = UUID(),
+        agentID: String? = nil
     ) -> AgentEvent {
         AgentEvent(
             schemaVersion: 1,
@@ -385,7 +444,8 @@ private extension AgentEngineTests {
             projectName: "Test Project",
             workingDirectory: "/tmp/test-project",
             terminalContext: nil,
-            timestamp: timestamp
+            timestamp: timestamp,
+            agentID: agentID
         )
     }
 }

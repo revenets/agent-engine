@@ -16,6 +16,10 @@ enum AgentEventType: String, Codable, Sendable {
     case failed
     case sessionEnded = "session_ended"
     case handled
+    /// A background skill started. Only its opaque id is kept.
+    case backgroundStarted = "background_started"
+    /// A background skill finished.
+    case backgroundStopped = "background_stopped"
 }
 
 struct TerminalContext: Codable, Equatable, Sendable {
@@ -40,4 +44,6 @@ struct AgentEvent: Codable, Identifiable, Sendable {
     let timestamp: Date
     /// The agent's opaque ID for the tool call behind `toolStarted` / `progress` events.
     var toolUseID: String? = nil
+    /// Opaque id of a background skill. Descriptions and prompts are never stored.
+    var agentID: String? = nil
 }

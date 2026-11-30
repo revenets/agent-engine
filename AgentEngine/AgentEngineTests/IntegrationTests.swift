@@ -93,6 +93,20 @@ final class HookEventMapperTests: XCTestCase {
         XCTAssertEqual(detections, 1)
     }
 
+    func testBackgroundSkillHooksCarryOnlyTheAgentID() {
+        var start = payload("SubagentStart")
+        start["agent_id"] = "agent-1"
+        start["agent_type"] = "pr-hunter"
+        var stop = payload("SubagentStop")
+        stop["agent_id"] = "  agent-1  "
+
+        let started = claude.event(from: start, terminal: nil)
+        XCTAssertEqual(started?.type, .backgroundStarted)
+        XCTAssertEqual(started?.agentID, "agent-1")
+        XCTAssertEqual(claude.event(from: stop, terminal: nil)?.type, .backgroundStopped)
+        XCTAssertNil(claude.event(from: payload("SubagentStart"), terminal: nil))
+    }
+
     func testSubagentToolUseIsNotMainAgentProgress() {
         var subagent = payload("PostToolUse")
         subagent["agent_id"] = "agent-1"

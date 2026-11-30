@@ -92,6 +92,8 @@ final class SessionStore: ObservableObject {
         session.attentionReason = nil
         session.waitingSince = nil
         session.isAcknowledged = false
+        session.backgroundAgentIDs = []
+        session.mainTurnFinished = false
         session.updatedAt = .now
         sessions[key] = session
     }

@@ -117,7 +117,7 @@ struct SessionRow: View {
                             Text(session.projectName)
                                 .font(.system(size: 12 * scale, weight: .semibold))
                                 .lineLimit(1)
-                            Text(session.state.displayName)
+                            statusText
                                 .font(.system(size: 11 * scale))
                                 .foregroundStyle(.secondary)
                                 .lineLimit(1)
@@ -130,7 +130,7 @@ struct SessionRow: View {
                             .font(.system(size: 11 * scale))
                             .foregroundStyle(.secondary)
                             .lineLimit(1)
-                            .help(countdownText.map { "The 5-hour usage limit is full. It resets in \($0)." } ?? "")
+                            .help(rowHelp)
                             .lineVisible(!isCompact, height: 15 * scale)
                         if let detailText {
                             Text(detailText)
@@ -174,19 +174,40 @@ struct SessionRow: View {
         }
     }
 
+    /// Status, with the background-task count on the same line so the row does not grow.
+    private var statusText: Text {
+        guard session.backgroundTaskCount > 0 else { return Text(session.state.displayName) }
+        return Text(session.state.displayName) + Text(" · \(session.backgroundTaskCount) background")
+    }
+
     /// With the 5-hour limit full, the countdown takes the percentage's place and keeps its own color.
     private var subtitle: Text {
-        let status = Text(session.state.displayName)
         guard let countdownText else {
-            return limitText.map { Text("\($0) · ") + status } ?? status
+            return limitText.map { Text("\($0) · ") + statusText } ?? statusText
         }
         return Text("5h resets in \(countdownText)").foregroundStyle(.orange).fontWeight(.medium)
-            + Text(" · ") + status
+            + Text(" · ") + statusText
+    }
+
+    private var rowHelp: String {
+        var parts: [String] = []
+        if let countdownText {
+            parts.append("The 5-hour usage limit is full. It resets in \(countdownText).")
+        }
+        switch session.backgroundTaskCount {
+        case 1: parts.append("1 background task still running.")
+        case let count where count > 1: parts.append("\(count) background tasks still running.")
+        default: break
+        }
+        return parts.joined(separator: " ")
     }
 
     private var accessibilityLabel: String {
         var parts = [session.projectName, session.id.providerID.displayName, session.state.displayName]
         if let countdownText { parts.append("5-hour limit resets in \(countdownText)") }
+        if session.backgroundTaskCount > 0 {
+            parts.append("\(session.backgroundTaskCount) background tasks")
+        }
         return parts.joined(separator: ", ")
     }
 }
