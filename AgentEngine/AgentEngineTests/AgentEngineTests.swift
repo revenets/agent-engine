@@ -149,6 +149,20 @@ final class AgentEngineTests: XCTestCase {
         XCTAssertEqual(store.sessions[event.sessionKey]?.isAcknowledged, true)
     }
 
+    func testMenuBarIconShowsPlayWhileWorkingAndDotWhenSomeoneIsWaiting() {
+        XCTAssertEqual(MenuBarGlyph.mark(for: .running), .working)
+        XCTAssertEqual(MenuBarGlyph.mark(for: .idle), .plain)
+        XCTAssertEqual(MenuBarGlyph.mark(for: .completed), .plain)
+
+        let mixed = StateAggregator().globalState(for: [
+            makeSession(state: .running, externalSessionID: "working"),
+            makeSession(state: .waiting, externalSessionID: "waiting")
+        ])
+        XCTAssertEqual(MenuBarGlyph.mark(for: mixed), .attention)
+        XCTAssertEqual(MenuBarGlyph.mark(for: .approvalRequired), .attention)
+        XCTAssertEqual(MenuBarGlyph.mark(for: .failed), .attention)
+    }
+
     func testAggregatorPriorityCoversAllStates() {
         let states: [(AgentSessionState, AgentSessionState)] = [
             (.approvalRequired, .waiting), (.waiting, .failed), (.failed, .running),
