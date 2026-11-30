@@ -59,22 +59,16 @@ struct MenuContentView: View {
     }
     
     private func sessionList(_ sessions: [AgentSession], now: Date) -> some View {
-        VStack(spacing: 2) {
-            ForEach(sessions) { session in
-                SessionRow(
-                    session: session,
-                    limitText: usage.limitText(for: session.id, now: now),
-                    countdownText: usage.countdownText(for: session.id, now: now),
-                    detailText: usage.detailText(for: session.id, now: now),
-                    action: {
-                        focusService.focus(session)
-                        store.acknowledge(session.id)
-                    },
-                    onMarkHandled: { store.markHandled(session.id) },
-                    onRemove: { store.remove(session.id) }
-                )
-            }
-        }
+        SessionListView(
+            sessions: sessions,
+            now: now,
+            onSelect: { session in
+                focusService.focus(session)
+                store.acknowledge(session.id)
+            },
+            onMarkHandled: { store.markHandled($0) },
+            onRemove: { store.remove($0) }
+        )
     }
 
     private func header(for sessions: [AgentSession]) -> some View {

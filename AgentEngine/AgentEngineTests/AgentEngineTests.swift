@@ -393,6 +393,24 @@ final class AgentEngineTests: XCTestCase {
         XCTAssertEqual(AppLanguage.en.string("Language"), "Language")
     }
 
+    func testSessionsAreSectionedByProvider() {
+        var first = makeSession(state: .running, providerID: .claude, externalSessionID: "a",
+                                timestamp: Date(timeIntervalSince1970: 1))
+        first.projectName = "smartcoach"
+        var second = makeSession(state: .running, providerID: .codex, externalSessionID: "b",
+                                 timestamp: Date(timeIntervalSince1970: 2))
+        second.projectName = "codex-app"
+        var third = makeSession(state: .waiting, providerID: .claude, externalSessionID: "c",
+                                timestamp: Date(timeIntervalSince1970: 3))
+        third.projectName = "piparo"
+
+        let groups = SessionGroups.make(from: [first, second, third])
+
+        XCTAssertEqual(groups.map(\.providerID), [.claude, .codex])
+        XCTAssertEqual(groups[0].sessions.map(\.projectName), ["smartcoach", "piparo"])
+        XCTAssertEqual(groups[1].sessions.map(\.projectName), ["codex-app"])
+    }
+
     private func localized(_ key: String) -> String {
         Bundle.main.localizedString(forKey: key, value: key, table: nil)
     }

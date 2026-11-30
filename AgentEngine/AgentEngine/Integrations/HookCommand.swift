@@ -12,7 +12,7 @@ enum HookCommand {
         guard data.count <= maxPayloadSize,
               let payload = (try? JSONSerialization.jsonObject(with: data)) as? [String: Any]
         else { return 0 }
-        if provider == .codex, let usage = UsageReport.fromCodexHook(payload) {
+        if provider == .codex, let usage = UsageReport.fromCodexHook(payload, contextWindow: CodexContextWindow.size(forModel:)) {
             try? UsageDirectory().write(usage)
         }
         guard let event = HookEventMapper(providerID: provider).event(

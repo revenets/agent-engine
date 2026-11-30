@@ -54,10 +54,14 @@ final class UsageStore: ObservableObject {
     @Published private(set) var planLimits: [ProviderID: SessionUsage] = [:]
 
     private let directory: UsageDirectory
+    /// Codex model slug to context-window size. Nil when that model's window is unknown.
+    private let codexContextWindow: (String?) -> CodexContextWindow.Size?
     private var source: DispatchSourceFileSystemObject?
 
-    init(directory: UsageDirectory = UsageDirectory()) {
+    init(directory: UsageDirectory = UsageDirectory(),
+         codexContextWindow: @escaping (String?) -> CodexContextWindow.Size? = CodexContextWindow.size(forModel:)) {
         self.directory = directory
+        self.codexContextWindow = codexContextWindow
     }
 
     func start() {
@@ -104,7 +108,28 @@ final class UsageStore: ObservableObject {
 
     /// The session's own context plus the provider's 7-day window, e.g. "61% context · 7d 69%".
     func detailText(for key: SessionKey, now: Date = .now) -> String? {
-        let items = [sessions[key]?.contextText, planLimits[key.providerID]?.sevenDayText(now: now)].compactMap { $0 }
+        let items = [contextText(for: key), sevenDayText(for: key, now: now)].compactMap { $0 }
         return items.isEmpty ? nil : items.joined(separator: " · ")
+    }
+
+    /// Share of this session's context window. Codex reports tokens, so its share is tokens divided by
+    /// that session's model window. A stored percentage is the fallback when the window is unknown.
+    func contextPercent(for key: SessionKey) -> Double? {
+        guard let usage = sessions[key] else { return nil }
+        if usage.providerID == .codex, let tokens = usage.contextTokens,
+           let window = codexContextWindow(usage.model) {
+            return CodexContextWindow.percent(tokens: tokens, window: window)
+        }
+        return usage.contextPercent
+    }
+
+    /// This session's context, e.g. "61% context" or "5K context".
+    func contextText(for key: SessionKey) -> String? {
+        sessions[key]?.contextText
+    }
+
+    /// The provider's 7-day window. The same for every session of that provider.
+    func sevenDayText(for key: SessionKey, now: Date = .now) -> String? {
+        planLimits[key.providerID]?.sevenDayText(now: now)
     }
 }

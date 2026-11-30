@@ -414,6 +414,18 @@ final class UsageTests: XCTestCase {
                             "reasoning_output_tokens": 300, "total_tokens": 183_300],
         ]
         XCTAssertEqual(UsageReport.fromCodexHook(payload)?.contextText, "182K context")
+        XCTAssertNil(UsageReport.fromCodexHook(payload)?.contextPercent)
+
+        payload["model"] = "gpt-6.2-sol"
+        let withWindow = UsageReport.fromCodexHook(payload) { model in
+            XCTAssertEqual(model, "gpt-6.2-sol")
+            return CodexContextWindow.Size(tokens: 500_000, effectivePercent: 95)
+        }
+        XCTAssertEqual(withWindow?.model, "gpt-6.2-sol")
+        XCTAssertEqual(withWindow?.contextTokens, 182_400)
+        // 182_400 tokens against the usable 95% of a 500_000 window.
+        XCTAssertEqual(withWindow?.contextPercent.map { Int($0.rounded()) }, 38)
+        XCTAssertEqual(withWindow?.contextText, "38% context")
 
         payload["agent_id"] = "sub-1"
         XCTAssertNil(UsageReport.fromCodexHook(payload))
@@ -423,6 +435,64 @@ final class UsageTests: XCTestCase {
         payload["kind"] = "sampling"
         payload["status"] = "failed"
         XCTAssertNil(UsageReport.fromCodexHook(payload))
+    }
+
+    func testCodexConfiguredModelIsTheTopLevelSetting() throws {
+        let directory = FileManager.default.temporaryDirectory.appendingPathComponent(UUID().uuidString, isDirectory: true)
+        try FileManager.default.createDirectory(at: directory, withIntermediateDirectories: true)
+        defer { try? FileManager.default.removeItem(at: directory) }
+        try """
+        # comment
+        model = "gpt-6.2-sol"
+
+        [tui]
+        model = "other"
+        """.write(to: directory.appendingPathComponent("config.toml"), atomically: true, encoding: .utf8)
+
+        XCTAssertEqual(CodexContextWindow.configuredModel(directory: directory), "gpt-6.2-sol")
+    }
+
+    func testCodexCatalogKeepsWindowNumbersAndSkipsPromptText() {
+        let prompt = String(repeating: "do not keep this prompt ", count: 50)
+        let json = """
+        {"models":[
+          {"slug":"small","description":"\(prompt)","nested":{"context_window":1},"context_window":272000,"effective_context_window_percent":95},
+          {"slug":"large","context_window":500000,"effective_context_window_percent":95}
+        ]}
+        """
+        let windows = CodexContextWindow.windows(in: Data(json.utf8))
+
+        XCTAssertEqual(windows["small"], CodexContextWindow.Size(tokens: 272_000, effectivePercent: 95))
+        XCTAssertEqual(windows["large"], CodexContextWindow.Size(tokens: 500_000, effectivePercent: 95))
+        let full = CodexContextWindow.percent(tokens: 475_000, window: windows["large"]!)
+        XCTAssertEqual(full.map { Int($0.rounded()) }, 100)
+        XCTAssertNil(windows["do not keep this prompt "])
+    }
+
+    func testCodexSessionsUseTheirOwnModelWindow() throws {
+        let directory = FileManager.default.temporaryDirectory.appendingPathComponent(UUID().uuidString, isDirectory: true)
+        defer { try? FileManager.default.removeItem(at: directory) }
+        let files = UsageDirectory(directory: directory)
+        try files.write(SessionUsage(providerID: .codex, sessionID: "small", contextTokens: 100_000, model: "small"))
+        try files.write(SessionUsage(providerID: .codex, sessionID: "large", contextTokens: 100_000, model: "large"))
+        try files.write(SessionUsage(providerID: .codex, sessionID: "old", contextTokens: 100_000))
+
+        let store = UsageStore(directory: files) { model in
+            switch model {
+            case "small": CodexContextWindow.Size(tokens: 200_000, effectivePercent: 100)
+            case "large": CodexContextWindow.Size(tokens: 500_000, effectivePercent: 100)
+            case nil: CodexContextWindow.Size(tokens: 272_000, effectivePercent: 100)
+            default: nil
+            }
+        }
+        store.reload()
+
+        let small = SessionKey(providerID: .codex, externalSessionID: "small")
+        let large = SessionKey(providerID: .codex, externalSessionID: "large")
+        let old = SessionKey(providerID: .codex, externalSessionID: "old")
+        XCTAssertEqual(store.contextPercent(for: small).map { Int($0.rounded()) }, 50)
+        XCTAssertEqual(store.contextPercent(for: large).map { Int($0.rounded()) }, 20)
+        XCTAssertEqual(store.contextPercent(for: old).map { Int($0.rounded()) }, 37)
     }
 
     func testCodexRateLimitsReadsWindowsFromAppServerReply() throws {
@@ -454,7 +524,7 @@ final class UsageTests: XCTestCase {
                                      fiveHour: fiveHour, sevenDay: sevenDay))
         try files.write(SessionUsage(providerID: .codex, sessionID: "b", contextTokens: 5000))
 
-        let store = UsageStore(directory: files)
+        let store = UsageStore(directory: files, codexContextWindow: { _ in nil })
         store.reload()
 
         XCTAssertEqual(store.sessions.count, 2)
@@ -463,9 +533,20 @@ final class UsageTests: XCTestCase {
         let codex = SessionKey(providerID: .codex, externalSessionID: "b")
         XCTAssertEqual(store.limitText(for: otherClaude), "5h 12%")
         XCTAssertEqual(store.detailText(for: claude), "60% context · 7d 68%")
+        XCTAssertEqual(store.contextPercent(for: claude), 60)
+        XCTAssertEqual(store.contextText(for: claude), "60% context")
+        XCTAssertEqual(store.sevenDayText(for: otherClaude), "7d 68%")
         XCTAssertEqual(store.detailText(for: otherClaude), "7d 68%")
         XCTAssertNil(store.limitText(for: codex))
+        XCTAssertNil(store.contextPercent(for: codex))
+        XCTAssertEqual(store.contextText(for: codex), "5K context")
         XCTAssertEqual(store.detailText(for: codex), "5K context")
+
+        let withWindow = UsageStore(directory: files) { _ in
+            CodexContextWindow.Size(tokens: 500_000, effectivePercent: 95)
+        }
+        withWindow.reload()
+        XCTAssertEqual(withWindow.contextPercent(for: codex).map { Int($0.rounded()) }, 1)
     }
 
     func testOldUsageFilesAreDeleted() throws {

@@ -1,3 +1,4 @@
+import AppKit
 import Combine
 import SwiftUI
 
@@ -39,17 +40,14 @@ struct SessionWidgetView: View {
     private func content(now: Date) -> some View {
         let scale = CGFloat(self.scale)
         let expanded = isExpanded
-        return VStack(alignment: .leading, spacing: 2 * scale) {
-            ForEach(store.sortedSessions) { session in
-                SessionRow(session: session,
-                           limitText: usage.limitText(for: session.id, now: now),
-                           countdownText: usage.countdownText(for: session.id, now: now),
-                           detailText: usage.detailText(for: session.id, now: now),
-                           isCompact: !expanded,
-                           action: { onSelect(session) },
-                           onMarkHandled: session.needsAction ? { store.markHandled(session.id) } : nil)
-            }
-        }
+        return SessionListView(
+            sessions: store.sortedSessions,
+            now: now,
+            isCompact: !expanded,
+            onSelect: onSelect,
+            onMarkHandled: { store.markHandled($0) },
+            markHandledOnlyWhenNeeded: true
+        )
         .padding(6 * scale)
         .frame(width: Self.baseWidth * scale, alignment: .leading)
         .environment(\.widgetScale, scale)
@@ -68,15 +66,6 @@ struct SessionWidgetView: View {
     }
 }
 
-private extension View {
-    /// Hides one text line by clipping it away, so the glyphs keep their size instead of being squeezed.
-    func lineVisible(_ visible: Bool, height: CGFloat) -> some View {
-        fixedSize(horizontal: false, vertical: true)
-            .frame(height: visible ? height : 0, alignment: .top)
-            .clipped()
-            .opacity(visible ? 1 : 0)
-    }
-}
 
 private struct WidgetScaleKey: EnvironmentKey {
     static let defaultValue: CGFloat = 1
@@ -90,127 +79,6 @@ extension EnvironmentValues {
     }
 }
 
-struct SessionRow: View {
-    let session: AgentSession
-    /// The 5-hour plan window, shown before the status.
-    var limitText: String?
-    /// Time until an exhausted 5-hour window resets, shown in its own highlighted line.
-    var countdownText: String?
-    /// Context and weekly usage, shown on its own line.
-    var detailText: String?
-    /// Icon, name and status on one line. The menu-bar list is never compact.
-    var isCompact = false
-    let action: () -> Void
-    var onMarkHandled: (() -> Void)?
-    var onRemove: (() -> Void)?
-
-    @Environment(\.widgetScale) private var scale
-    @State private var isHovered = false
-
-    var body: some View {
-        HStack(spacing: 6 * scale) {
-            Button(action: action) {
-                HStack(spacing: 10 * scale) {
-                    ProviderIcon(provider: session.id.providerID)
-                    VStack(alignment: .leading, spacing: 1 * scale) {
-                        HStack(spacing: 6 * scale) {
-                            Text(session.projectName)
-                                .font(.system(size: 12 * scale, weight: .semibold))
-                                .lineLimit(1)
-                            statusText
-                                .font(.system(size: 11 * scale))
-                                .foregroundStyle(.secondary)
-                                .lineLimit(1)
-                                .fixedSize()
-                                .frame(width: isCompact ? nil : 0, alignment: .leading)
-                                .clipped()
-                                .opacity(isCompact ? 1 : 0)
-                        }
-                        subtitle
-                            .font(.system(size: 11 * scale))
-                            .foregroundStyle(.secondary)
-                            .lineLimit(1)
-                            .help(rowHelp)
-                            .lineVisible(!isCompact, height: 15 * scale)
-                        if let detailText {
-                            Text(detailText)
-                                .font(.system(size: 10 * scale))
-                                .foregroundStyle(.tertiary)
-                                .lineLimit(1)
-                                .lineVisible(!isCompact, height: 13 * scale)
-                        }
-                    }
-                    Spacer(minLength: 4 * scale)
-                    attention
-                }
-                .contentShape(Rectangle())
-            }
-            .buttonStyle(.plain)
-            .accessibilityLabel(accessibilityLabel)
-            .accessibilityHint("Opens the terminal running this agent")
-
-            if isHovered, !isCompact {
-                if let onMarkHandled, session.state != .idle {
-                    RowActionButton(systemImage: "checkmark.circle", help: "Mark handled", action: onMarkHandled)
-                }
-                if let onRemove {
-                    RowActionButton(systemImage: "xmark.circle", help: "Remove from list", action: onRemove)
-                }
-            }
-        }
-        .padding(.horizontal, 8 * scale)
-        .padding(.vertical, 6 * scale)
-        .background(isHovered ? Color.primary.opacity(0.08) : .clear,
-                    in: RoundedRectangle(cornerRadius: 8 * scale, style: .continuous))
-        .onHover { isHovered = $0 }
-    }
-
-    @ViewBuilder private var attention: some View {
-        if session.needsAction {
-            AttentionDot(color: session.state == .failed ? .red : .orange,
-                         isBlinking: !session.isAcknowledged)
-        } else if session.state == .completed {
-            AttentionDot(color: .green, isBlinking: false)
-        }
-    }
-
-    /// Status, with the background-task count on the same line so the row does not grow.
-    private var statusText: Text {
-        guard session.backgroundTaskCount > 0 else { return Text(session.state.displayName) }
-        return Text(session.state.displayName) + Text(" · \(session.backgroundTaskCount) background")
-    }
-
-    /// With the 5-hour limit full, the countdown takes the percentage's place and keeps its own color.
-    private var subtitle: Text {
-        guard let countdownText else {
-            return limitText.map { Text("\($0) · ") + statusText } ?? statusText
-        }
-        return Text("5h resets in \(countdownText)").foregroundStyle(.orange).fontWeight(.medium)
-            + Text(" · ") + statusText
-    }
-
-    private var rowHelp: String {
-        var parts: [String] = []
-        if let countdownText {
-            parts.append("The 5-hour usage limit is full. It resets in \(countdownText).")
-        }
-        switch session.backgroundTaskCount {
-        case 1: parts.append("1 background task still running.")
-        case let count where count > 1: parts.append("\(count) background tasks still running.")
-        default: break
-        }
-        return parts.joined(separator: " ")
-    }
-
-    private var accessibilityLabel: String {
-        var parts = [session.projectName, session.id.providerID.displayName, session.state.displayName]
-        if let countdownText { parts.append("5-hour limit resets in \(countdownText)") }
-        if session.backgroundTaskCount > 0 {
-            parts.append("\(session.backgroundTaskCount) background tasks")
-        }
-        return parts.joined(separator: ", ")
-    }
-}
 
 private struct RowActionButton: View {
     let systemImage: String
@@ -301,4 +169,351 @@ extension AgentSessionState {
         case .disconnected: "Disconnected"
         }
     }
+}
+
+extension AgentSession {
+    /// Status line, including a background-skill count when some are still running.
+    var statusLabel: String {
+        guard backgroundTaskCount > 0 else { return state.displayName }
+        return "\(state.displayName) · \(backgroundTaskCount) background"
+    }
+}
+
+/// One provider's sessions, in the order they were given. Every provider is its own section.
+struct SessionGroups {
+    struct Group: Identifiable {
+        let providerID: ProviderID
+        let sessions: [AgentSession]
+        var id: String { providerID.rawValue }
+    }
+
+    static func make(from sessions: [AgentSession]) -> [Group] {
+        var order: [ProviderID] = []
+        var buckets: [ProviderID: [AgentSession]] = [:]
+        for session in sessions {
+            if buckets[session.id.providerID] == nil {
+                order.append(session.id.providerID)
+            }
+            buckets[session.id.providerID, default: []].append(session)
+        }
+        return order.map { Group(providerID: $0, sessions: buckets[$0] ?? []) }
+    }
+}
+
+/// The widget and the menu-bar list. Each provider is one section, with one agent or several.
+struct SessionListView: View {
+    let sessions: [AgentSession]
+    let now: Date
+    var isCompact = false
+    let onSelect: (AgentSession) -> Void
+    var onMarkHandled: ((SessionKey) -> Void)?
+    /// The floating list offers "mark handled" only while that session is waiting on the user.
+    var markHandledOnlyWhenNeeded = false
+    var onRemove: ((SessionKey) -> Void)?
+
+    @EnvironmentObject private var usage: UsageStore
+    @Environment(\.widgetScale) private var scale
+
+    var body: some View {
+        VStack(alignment: .leading, spacing: 6 * scale) {
+            ForEach(SessionGroups.make(from: sessions)) { group in
+                ProviderSessionGroup(
+                    sessions: group.sessions,
+                    limitText: usage.limitText(for: group.sessions[0].id, now: now),
+                    countdownText: usage.countdownText(for: group.sessions[0].id, now: now),
+                    sevenDayText: usage.sevenDayText(for: group.sessions[0].id, now: now),
+                    isCompact: isCompact,
+                    onSelect: onSelect,
+                    handledAction: handledAction(for:),
+                    removeAction: removeAction(for:),
+                    contextPercent: { usage.contextPercent(for: $0) },
+                    contextText: { usage.contextText(for: $0) }
+                )
+            }
+        }
+    }
+
+    private func handledAction(for session: AgentSession) -> (() -> Void)? {
+        guard let onMarkHandled else { return nil }
+        if markHandledOnlyWhenNeeded, !session.needsAction { return nil }
+        return { onMarkHandled(session.id) }
+    }
+
+    private func removeAction(for session: AgentSession) -> (() -> Void)? {
+        guard let onRemove else { return nil }
+        return { onRemove(session.id) }
+    }
+}
+
+/// Icon and account-wide limits once, then one line per project with its own status and context.
+private struct ProviderSessionGroup: View {
+    let sessions: [AgentSession]
+    var limitText: String?
+    var countdownText: String?
+    var sevenDayText: String?
+    var isCompact: Bool
+    let onSelect: (AgentSession) -> Void
+    let handledAction: (AgentSession) -> (() -> Void)?
+    let removeAction: (AgentSession) -> (() -> Void)?
+    let contextPercent: (SessionKey) -> Double?
+    let contextText: (SessionKey) -> String?
+
+    @Environment(\.widgetScale) private var scale
+
+    private var provider: ProviderID { sessions[0].id.providerID }
+
+    var body: some View {
+        VStack(alignment: .leading, spacing: 1 * scale) {
+            header
+            ForEach(sessions) { session in
+                GroupedSessionRow(
+                    session: session,
+                    contextPercent: contextPercent(session.id),
+                    contextText: contextText(session.id),
+                    isCompact: isCompact,
+                    action: { onSelect(session) },
+                    onMarkHandled: handledAction(session),
+                    onRemove: removeAction(session)
+                )
+            }
+        }
+        .padding(.vertical, 2 * scale)
+    }
+
+    private var header: some View {
+        HStack(spacing: 10 * scale) {
+            ProviderIcon(provider: provider)
+            Text(provider.displayName)
+                .font(.system(size: 12 * scale, weight: .semibold))
+                .lineLimit(1)
+                .layoutPriority(1)
+            Spacer(minLength: 8 * scale)
+            if !isCompact, showsPlanLimits {
+                planLimits
+                    .font(.system(size: 11 * scale))
+                    .lineLimit(1)
+                    .help(planHelp)
+            }
+        }
+        .padding(.horizontal, 8 * scale)
+        .padding(.vertical, 2 * scale)
+        .accessibilityElement(children: .combine)
+    }
+
+    private var showsPlanLimits: Bool {
+        countdownText != nil || limitText != nil || sevenDayText != nil
+    }
+
+    private var planLimits: Text {
+        if let countdownText {
+            return Text("5h resets in \(countdownText)").foregroundStyle(.orange).fontWeight(.medium)
+                + Text(sevenDayText.map { " · \($0)" } ?? "").foregroundStyle(.secondary)
+        }
+        return Text([limitText, sevenDayText].compactMap { $0 }.joined(separator: " · "))
+            .foregroundStyle(.secondary)
+    }
+
+    private var planHelp: String {
+        guard let countdownText else { return "Account usage limits" }
+        return "The 5-hour usage limit is full. It resets in \(countdownText)."
+    }
+}
+
+/// One project inside a provider group. The context ring's meaning is its tooltip.
+private struct GroupedSessionRow: View {
+    let session: AgentSession
+    var contextPercent: Double?
+    var contextText: String?
+    var isCompact: Bool
+    let action: () -> Void
+    var onMarkHandled: (() -> Void)?
+    var onRemove: (() -> Void)?
+
+    @Environment(\.widgetScale) private var scale
+    @State private var isHovered = false
+
+    var body: some View {
+        HStack(spacing: 6 * scale) {
+            Button(action: action) {
+                HStack(spacing: 6 * scale) {
+                    Text(session.projectName)
+                        .font(.system(size: 12 * scale, weight: .semibold))
+                        .lineLimit(1)
+                        .layoutPriority(0)
+                    Text(session.statusLabel)
+                        .font(.system(size: 11 * scale))
+                        .foregroundStyle(.secondary)
+                        .lineLimit(1)
+                        .layoutPriority(1)
+                    Spacer(minLength: 6 * scale)
+                    if !isCompact, contextPercent != nil || contextText != nil {
+                        GroupedContext(percent: contextPercent, text: contextText)
+                            .layoutPriority(2)
+                    }
+                    attention
+                }
+                .padding(.leading, 30 * scale)
+                .contentShape(Rectangle())
+            }
+            .buttonStyle(.plain)
+            .accessibilityLabel(accessibilityLabel)
+            .accessibilityHint("Opens the terminal running this agent")
+
+            if isHovered, !isCompact {
+                if let onMarkHandled, session.state != .idle {
+                    RowActionButton(systemImage: "checkmark.circle", help: "Mark handled", action: onMarkHandled)
+                }
+                if let onRemove {
+                    RowActionButton(systemImage: "xmark.circle", help: "Remove from list", action: onRemove)
+                }
+            }
+        }
+        .padding(.horizontal, 8 * scale)
+        .padding(.vertical, 3 * scale)
+        .background(isHovered ? Color.primary.opacity(0.08) : .clear,
+                    in: RoundedRectangle(cornerRadius: 8 * scale, style: .continuous))
+        .onHover { isHovered = $0 }
+    }
+
+    @ViewBuilder private var attention: some View {
+        if session.needsAction {
+            AttentionDot(color: session.state == .failed ? .red : .orange,
+                         isBlinking: !session.isAcknowledged)
+        } else if session.state == .completed {
+            AttentionDot(color: .green, isBlinking: false)
+        }
+    }
+
+    private var accessibilityLabel: String {
+        var parts = [session.projectName, session.id.providerID.displayName, session.state.displayName]
+        if let contextPercent {
+            parts.append(ContextRing.tip(for: contextPercent))
+        } else if let contextText {
+            parts.append(contextText)
+        }
+        if session.backgroundTaskCount > 0 {
+            parts.append("\(session.backgroundTaskCount) background tasks")
+        }
+        return parts.joined(separator: ", ")
+    }
+}
+
+/// A token count has no ring. A window percentage is only the ring; the words appear on hover.
+private struct GroupedContext: View {
+    let percent: Double?
+    let text: String?
+
+    @Environment(\.widgetScale) private var scale
+
+    var body: some View {
+        if let percent {
+            ContextRing(percent: percent)
+        } else if let text {
+            Text(text)
+                .font(.system(size: 11 * scale))
+                .foregroundStyle(.secondary)
+                .lineLimit(1)
+                .fixedSize(horizontal: true, vertical: false)
+                .help("Tokens in this agent's context")
+        }
+    }
+}
+
+/// A thin ring filled clockwise from the top. Hovering it shows the context percentage.
+private struct ContextRing: View {
+    /// 0...100.
+    let percent: Double
+
+    @Environment(\.widgetScale) private var scale
+    @Environment(\.accessibilityReduceMotion) private var reduceMotion
+    @State private var showsTip = false
+    @State private var hoverTask: Task<Void, Never>?
+
+    static func tip(for percent: Double) -> String {
+        "\(Int(percent.rounded()))% context"
+    }
+
+    var body: some View {
+        let fraction = min(1, max(0, percent / 100))
+        let line = 1.4 * scale
+        ZStack {
+            Circle()
+                .stroke(Color.primary.opacity(0.22), lineWidth: line)
+            Circle()
+                .trim(from: 0, to: fraction)
+                .stroke(Color.primary, style: StrokeStyle(lineWidth: line, lineCap: .round))
+                .rotationEffect(.degrees(-90))
+        }
+        .frame(width: 12 * scale, height: 12 * scale)
+        .frame(width: 18 * scale, height: 18 * scale)
+        .contentShape(Rectangle())
+        .background(RingHoverProbe { hovering in
+            hoverTask?.cancel()
+            if hovering {
+                hoverTask = Task {
+                    try? await Task.sleep(for: .milliseconds(300))
+                    guard !Task.isCancelled else { return }
+                    showsTip = true
+                }
+            } else {
+                showsTip = false
+            }
+        })
+        .overlay(alignment: .topTrailing) {
+            if showsTip {
+                Text(Self.tip(for: percent))
+                    .font(.system(size: 11 * scale))
+                    .padding(.horizontal, 8 * scale)
+                    .padding(.vertical, 4 * scale)
+                    .background(.regularMaterial, in: RoundedRectangle(cornerRadius: 6 * scale, style: .continuous))
+                    .overlay {
+                        RoundedRectangle(cornerRadius: 6 * scale, style: .continuous)
+                            .strokeBorder(.white.opacity(0.16))
+                    }
+                    .shadow(color: .black.opacity(0.28), radius: 6 * scale, y: 2 * scale)
+                    .fixedSize()
+                    .offset(y: -24 * scale)
+                    .allowsHitTesting(false)
+                    .transition(.opacity)
+            }
+        }
+        .animation(reduceMotion ? nil : .easeOut(duration: 0.12), value: showsTip)
+        .animation(reduceMotion ? nil : .easeInOut(duration: 0.25), value: fraction)
+        .zIndex(showsTip ? 1 : 0)
+        .accessibilityLabel(Self.tip(for: percent))
+        .onDisappear { hoverTask?.cancel() }
+    }
+}
+
+/// Hover tracking that still fires while the floating panel is not the active app.
+private struct RingHoverProbe: NSViewRepresentable {
+    var onHover: (Bool) -> Void
+
+    func makeNSView(context: Context) -> RingHoverView {
+        let view = RingHoverView()
+        view.onHover = onHover
+        return view
+    }
+
+    func updateNSView(_ view: RingHoverView, context: Context) {
+        view.onHover = onHover
+    }
+}
+
+private final class RingHoverView: NSView {
+    var onHover: (Bool) -> Void = { _ in }
+
+    override func updateTrackingAreas() {
+        super.updateTrackingAreas()
+        trackingAreas.forEach(removeTrackingArea)
+        addTrackingArea(NSTrackingArea(rect: bounds,
+                                       options: [.mouseEnteredAndExited, .activeAlways, .inVisibleRect],
+                                       owner: self))
+    }
+
+    /// Clicks pass through to the session row. The tracking area still sees the pointer.
+    override func hitTest(_ point: NSPoint) -> NSView? { nil }
+
+    override func mouseEntered(with event: NSEvent) { onHover(true) }
+    override func mouseExited(with event: NSEvent) { onHover(false) }
 }

@@ -13,6 +13,8 @@ nonisolated struct SessionUsage: Codable, Equatable, Sendable {
     var contextPercent: Double?
     /// Tokens in context, for agents that report counts but not the window size.
     var contextTokens: Int?
+    /// Codex model slug for this report. Each session keeps the window of the model that produced its token count.
+    var model: String? = nil
     /// Account-wide plan limits; the same for every session of a provider.
     var fiveHour: Window?
     var sevenDay: Window?

@@ -1,7 +1,9 @@
 import Foundation
 
-/// Extracts token usage from provider payloads. Like `HookEventMapper`, it reads numeric fields only.
+/// Extracts token usage from provider payloads. Like `HookEventMapper`, it reads numeric fields
+/// and, for Codex, the model slug. Prompts and transcripts are never read.
 nonisolated enum UsageReport {
+    private static let modelSlugCharacters = CharacterSet(charactersIn: "ABCDEFGHIJKLMNOPQRSTUVWXYZabcdefghijklmnopqrstuvwxyz0123456789._-")
     /// Claude Code status line input: `context_window` and, for subscribers, `rate_limits`.
     static func fromClaudeStatusLine(_ payload: [String: Any]) -> SessionUsage? {
         guard let sessionID = payload["session_id"] as? String, !sessionID.isEmpty else { return nil }
@@ -19,8 +21,9 @@ nonisolated enum UsageReport {
     }
 
     /// Codex `PostModelRequest`: the request's input tokens are what the context held at that point.
-    /// Codex doesn't pass the context window size to hooks, so only the count is known.
-    static func fromCodexHook(_ payload: [String: Any]) -> SessionUsage? {
+    /// The hook has no window size. `contextWindow` turns the token count into the same percentage Claude reports.
+    static func fromCodexHook(_ payload: [String: Any],
+                              contextWindow: ((String?) -> CodexContextWindow.Size?)? = nil) -> SessionUsage? {
         guard payload["hook_event_name"] as? String == "PostModelRequest",
               payload["status"] as? String == "completed",
               (payload["agent_id"] as? String ?? "").isEmpty,
@@ -28,7 +31,20 @@ nonisolated enum UsageReport {
               let sessionID = payload["session_id"] as? String, !sessionID.isEmpty,
               let tokens = (payload["token_usage"] as? [String: Any]).flatMap({ number($0["input_tokens"]) })
         else { return nil }
-        return SessionUsage(providerID: .codex, sessionID: sessionID, contextTokens: Int(tokens))
+        let model = (payload["model"] as? String).flatMap(modelSlug)
+        let window = contextWindow?(model)
+        let percent = window.flatMap { CodexContextWindow.percent(tokens: Int(tokens), window: $0) }
+        return SessionUsage(providerID: .codex, sessionID: sessionID,
+                            contextPercent: percent, contextTokens: Int(tokens), model: model)
+    }
+
+    /// A model slug from the hook. Free text is ignored.
+    private static func modelSlug(_ value: String) -> String? {
+        let slug = value.trimmingCharacters(in: .whitespacesAndNewlines)
+        guard (1...64).contains(slug.count),
+              slug.unicodeScalars.allSatisfy({ modelSlugCharacters.contains($0) })
+        else { return nil }
+        return slug
     }
 
     private static func window(_ value: Any?) -> SessionUsage.Window? {
