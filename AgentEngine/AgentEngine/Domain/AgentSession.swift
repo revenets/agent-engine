@@ -13,7 +13,7 @@ struct SessionKey: Hashable, Codable, Sendable {
 }
 
 struct AgentSession: Identifiable, Codable, Equatable, Sendable {
-    struct ShellTaskTracking: Codable, Equatable, Sendable {
+    struct TaskTracking: Codable, Equatable, Sendable {
         var snapshotAt: Date?
         /// Per-task updates since the last full list, including removals.
         var changedAt: [String: Date] = [:]
@@ -36,7 +36,7 @@ struct AgentSession: Identifiable, Codable, Equatable, Sendable {
         var sessionID: String?
         var workingDirectory: String?
         var shellTaskIDs: Set<String>?
-        var shellTaskTracking: ShellTaskTracking?
+        var shellTaskTracking: TaskTracking?
     }
 
     let id: SessionKey
@@ -62,11 +62,12 @@ struct AgentSession: Identifiable, Codable, Equatable, Sendable {
     var codexModelFailure: CodexModelFailure?
     /// Opaque ids of background skills still running. Empty for a session with none.
     @DecodedDefault var backgroundAgentIDs: Set<String> = []
+    var backgroundAgentTracking: TaskTracking?
     /// The main turn already stopped. Done waits until `backgroundAgentIDs` is empty.
     @DecodedDefault var mainTurnFinished = false
     /// Opaque ids of background shell commands still running. Their command lines are never stored.
     @DecodedDefault var shellTaskIDs: Set<String> = []
-    var shellTaskTracking: ShellTaskTracking?
+    var shellTaskTracking: TaskTracking?
     /// Set on rows created from Claude's live background session list.
     var isClaudeBackground: Bool?
 
@@ -77,9 +78,8 @@ struct AgentSession: Identifiable, Codable, Equatable, Sendable {
         }
         return state
     }
-    var backgroundTaskCount: Int {
-        backgroundAgentIDs.count + (claudeForks?.values.filter(\.isWorking).count ?? 0)
-    }
+    var busyBackgroundSessionCount: Int { claudeForks?.values.filter(\.isWorking).count ?? 0 }
+    var backgroundTaskCount: Int { backgroundAgentIDs.count + busyBackgroundSessionCount }
     var shellTaskCount: Int { shellTaskIDs.count }
 }
 

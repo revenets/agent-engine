@@ -49,6 +49,7 @@ struct StateReducer {
         session.updatedAt = event.timestamp
         session.lastEventID = event.id
         updateShellTasks(&session, from: event)
+        updateBackgroundSubagents(&session, from: event)
         if [.progress, .subagentProgress].contains(event.type), let tool = event.toolUseID {
             if session.lastStartedToolID == tool { session.lastStartedToolID = nil }
             if session.codexToolsInFlight?[tool] == event.codexContext {
@@ -75,6 +76,7 @@ struct StateReducer {
             session.backgroundActivityAt = nil
             session.claudeForks = nil
             session.backgroundAgentIDs = []
+            session.backgroundAgentTracking = .init(snapshotAt: event.timestamp)
             session.shellTaskIDs = []
             if event.providerID == .claude {
                 session.shellTaskTracking = .init(snapshotAt: event.timestamp)
@@ -90,18 +92,21 @@ struct StateReducer {
                 session.waitingSince = nil
             }
         case .backgroundStarted:
-            if let id = event.agentID { session.backgroundAgentIDs.insert(id) }
+            guard !session.backgroundAgentIDs.isEmpty else { break }
             guard !session.state.needsAction else { break }
             session.state = .running
             session.attentionReason = nil
             session.waitingSince = nil
         case .backgroundStopped:
-            if let id = event.agentID { session.backgroundAgentIDs.remove(id) }
-            settleFinishedTurn(&session, at: event.timestamp)
+            break
         case .agentIdle:
             guard session.backgroundAgentIDs.isEmpty else { break }
             if session.state == .running || session.state == .disconnected {
-                session.state = .idle
+                if session.mainTurnFinished {
+                    settleFinishedTurn(&session, at: event.timestamp)
+                } else {
+                    session.state = .idle
+                }
             }
         case .attentionRequired:
             session.state = .waiting
@@ -131,6 +136,7 @@ struct StateReducer {
             session.codexModelFailure = event.codexContext.map { .init(turnID: $0.turnID, occurredAt: event.timestamp) }
         case .sessionEnded, .handled:
             session.backgroundAgentIDs = []
+            session.backgroundAgentTracking = .init(snapshotAt: event.timestamp)
             session.mainTurnFinished = false
             session.state = .idle
             session.attentionReason = nil
@@ -196,6 +202,7 @@ struct StateReducer {
     func reduceLateEvent(_ existing: AgentSession, event: AgentEvent) -> AgentSession {
         var session = existing
         updateShellTasks(&session, from: event)
+        updateBackgroundSubagents(&session, from: event)
         let mayResolveApproval = event.providerID == .codex && session.state == .approvalRequired
             && session.waitingSince.map { event.timestamp >= $0 } == true
             && [.progress, .subagentProgress, .modelRequestCompleted, .turnCompleted, .handled].contains(event.type)
@@ -239,15 +246,41 @@ struct StateReducer {
         session.shellTaskTracking = tracking
     }
 
-    /// Merge shell updates by task so parallel hooks can arrive independently of foreground status.
-    private func mergedShellTasks(_ existing: Set<String>, tracking previous: AgentSession.ShellTaskTracking?,
-                                  from event: AgentEvent) -> (Set<String>, AgentSession.ShellTaskTracking) {
+    private func updateBackgroundSubagents(_ session: inout AgentSession, from event: AgentEvent) {
+        guard event.timestamp >= session.createdAt else { return }
+        let change: TaskChange?
+        var snapshot = event.backgroundSubagentIDs
+        switch event.type {
+        case .backgroundStarted:
+            change = event.agentID.map(TaskChange.started)
+        case .backgroundStopped:
+            change = event.agentID.map(TaskChange.stopped)
+            if let id = event.agentID { snapshot?.removeAll { $0 == id } }
+        default:
+            change = event.backgroundSubagentStartedID.map(TaskChange.started)
+        }
+        guard snapshot != nil || change != nil else { return }
+        let (ids, tracking) = mergedTasks(session.backgroundAgentIDs, tracking: session.backgroundAgentTracking,
+                                          snapshot: snapshot, change: change, at: event.timestamp)
+        session.backgroundAgentIDs = ids
+        session.backgroundAgentTracking = tracking
+    }
+
+    private func mergedShellTasks(_ existing: Set<String>, tracking previous: AgentSession.TaskTracking?,
+                                  from event: AgentEvent) -> (Set<String>, AgentSession.TaskTracking) {
+        mergedTasks(existing, tracking: previous, snapshot: event.shellTaskIDs,
+                    change: event.shellTaskChange, at: event.timestamp)
+    }
+
+    /// Merge task updates independently from foreground event order.
+    private func mergedTasks(_ existing: Set<String>, tracking previous: AgentSession.TaskTracking?,
+                             snapshot: [String]?, change: TaskChange?, at timestamp: Date) -> (Set<String>, AgentSession.TaskTracking) {
         var active = existing
         var tracking = previous ?? .init()
         let previousSnapshot = tracking.snapshotAt ?? .distantPast
-        if let ids = event.shellTaskIDs, event.timestamp >= previousSnapshot {
-            tracking.snapshotAt = event.timestamp
-            tracking.changedAt = tracking.changedAt.filter { $0.value > event.timestamp }
+        if let ids = snapshot, timestamp >= previousSnapshot {
+            tracking.snapshotAt = timestamp
+            tracking.changedAt = tracking.changedAt.filter { $0.value > timestamp }
             active = Set(ids)
             for id in tracking.changedAt.keys {
                 if existing.contains(id) {
@@ -257,15 +290,16 @@ struct StateReducer {
                 }
             }
         }
-        if let change = event.shellTaskChange, event.timestamp > (tracking.snapshotAt ?? .distantPast) {
+        if let change, timestamp > (tracking.snapshotAt ?? .distantPast) {
             let id: String
             let isRunning: Bool
             switch change {
             case .started(let taskID): (id, isRunning) = (taskID, true)
             case .stopped(let taskID): (id, isRunning) = (taskID, false)
             }
-            if event.timestamp > (tracking.changedAt[id] ?? .distantPast) {
-                tracking.changedAt[id] = event.timestamp
+            let changedAt = tracking.changedAt[id] ?? .distantPast
+            if timestamp > changedAt || (timestamp == changedAt && !isRunning) {
+                tracking.changedAt[id] = timestamp
                 if isRunning {
                     active.insert(id)
                 } else {

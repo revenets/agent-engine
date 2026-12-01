@@ -365,14 +365,14 @@ private struct GroupedSessionRow: View {
                         .font(.system(size: 12 * scale, weight: .semibold))
                         .lineLimit(1)
                         .layoutPriority(1)
-                    Text(statusLabel)
+                    Text(session.displayState.displayName)
                         .font(.system(size: 11 * scale))
                         .foregroundStyle(.secondary)
                         .lineLimit(1)
                         .layoutPriority(0)
                     Spacer(minLength: 6 * scale)
                     if session.backgroundTaskCount > 0 {
-                        BackgroundTaskBadge(count: session.backgroundTaskCount)
+                        BackgroundTaskBadge(count: session.backgroundTaskCount, tooltip: BackgroundTaskBadge.tip(for: session))
                             .layoutPriority(2)
                     }
                 }
@@ -438,22 +438,15 @@ private struct GroupedSessionRow: View {
         session.needsAction || session.state == .completed
     }
 
-    private var statusLabel: String {
-        if session.displayState == .running, session.state != .running || session.isClaudeBackground == true {
-            return "Working in background"
-        }
-        return session.displayState.displayName
-    }
-
     private func accessibilityLabel(shellCount: Int) -> String {
-        var parts = [session.projectName, session.id.providerID.displayName, statusLabel]
+        var parts = [session.projectName, session.id.providerID.displayName, session.displayState.displayName]
         if let contextPercent {
             parts.append(ContextRing.tip(for: contextPercent))
         } else if let contextText {
             parts.append(contextText)
         }
         if session.backgroundTaskCount > 0 {
-            parts.append(BackgroundTaskBadge.tip(count: session.backgroundTaskCount))
+            parts.append(BackgroundTaskBadge.tip(for: session))
         }
         if shellCount > 0 {
             parts.append(ShellTaskButton.tip(count: shellCount))
@@ -493,11 +486,26 @@ private struct ShellTaskButton: View {
 /// A count of background skills still running. The words are on the tooltip, so the title keeps the line.
 private struct BackgroundTaskBadge: View {
     let count: Int
+    let tooltip: String
 
     @Environment(\.widgetScale) private var scale
 
-    static func tip(count: Int) -> String {
-        count == 1 ? "1 background task" : "\(count) background tasks"
+    static func tip(for session: AgentSession) -> String {
+        let tasks = session.backgroundAgentIDs.count
+        let forks = session.busyBackgroundSessionCount
+        var parts = ["Working in background"]
+        if tasks > 0 {
+            let detail = tasks == 1 ? "1 background subagent" : "\(tasks) background subagents"
+            if session.mainTurnFinished {
+                parts.append("Waiting for \(detail)")
+            } else {
+                parts.append(detail)
+            }
+        }
+        if forks > 0 {
+            parts.append(forks == 1 ? "1 background session" : "\(forks) background sessions")
+        }
+        return parts.joined(separator: " · ")
     }
 
     var body: some View {
@@ -508,8 +516,8 @@ private struct BackgroundTaskBadge: View {
             .padding(.vertical, 1 * scale)
             .frame(minWidth: 16 * scale)
             .background(Color.primary.opacity(0.12), in: Capsule())
-            .modifier(HoverTip(text: Self.tip(count: count)))
-            .accessibilityLabel(Self.tip(count: count))
+            .modifier(HoverTip(text: tooltip))
+            .accessibilityLabel(tooltip)
     }
 }
 

@@ -28,13 +28,13 @@ nonisolated enum TerminalDetector {
     }
 
     /// True while `processID` is still the provider's agent; checking the name guards against PID reuse.
-    /// `claude` is a symlink to a versioned binary, so the kernel's short name is the version (`2.1.333`)
-    /// and the executed path is what still ends in `claude`.
+    /// Claude can start through its launcher or directly from its versioned installation.
     static func isAgentRunning(processID: Int32, providerID: ProviderID) -> Bool {
         guard let name = agentName(for: providerID), let info = processInfo(processID) else { return false }
         let comm = commandName(info)
         if comm == name { return true }
         guard providerID == .claude, comm.contains("."), comm.contains(where: \.isNumber) else { return false }
+        if let path = executablePath(of: processID), isClaudeExecutable(path) { return true }
         return executableIsNamed(name, processID: processID)
     }
 
@@ -156,7 +156,23 @@ nonisolated enum TerminalDetector {
         }
     }
 
-    /// The executed path's file name. Used when the kernel's short name is the versioned target of a symlink.
+    static func isClaudeExecutable(_ path: String) -> Bool {
+        let executable = URL(fileURLWithPath: path)
+        let versions = executable.deletingLastPathComponent()
+        return executable.lastPathComponent == "claude"
+            || (versions.lastPathComponent == "versions"
+                && versions.deletingLastPathComponent().lastPathComponent == "claude"
+                && executable.lastPathComponent.range(of: #"^[0-9]+\.[0-9]+\.[0-9]+(?:[-+][A-Za-z0-9.-]+)?$"#,
+                                                      options: .regularExpression) != nil)
+    }
+
+    private static func executablePath(of pid: pid_t) -> String? {
+        var buffer = [CChar](repeating: 0, count: Int(MAXPATHLEN) * 4)
+        guard proc_pidpath(pid, &buffer, UInt32(buffer.count)) > 0 else { return nil }
+        return String(cString: buffer)
+    }
+
+    /// The launch path can still end in `claude` if the process was started through a symlink.
     /// The path itself is never kept.
     private static func executableIsNamed(_ name: String, processID: Int32) -> Bool {
         var mib: [Int32] = [CTL_KERN, KERN_PROCARGS2, processID]

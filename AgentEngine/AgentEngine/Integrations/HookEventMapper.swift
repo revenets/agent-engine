@@ -38,7 +38,9 @@ nonisolated struct HookEventMapper {
             timestamp: now,
             toolUseID: toolUseID,
             agentID: agentID,
-            shellTaskIDs: providerID == .claude ? Self.shellTaskIDs(hookName: hookName, payload: payload) : nil,
+            backgroundSubagentIDs: providerID == .claude ? Self.taskIDs(ofType: "subagent", hookName: hookName, payload: payload) : nil,
+            backgroundSubagentStartedID: providerID == .claude ? Self.backgroundLaunch(hookName: hookName, payload: payload) : nil,
+            shellTaskIDs: providerID == .claude ? Self.taskIDs(ofType: "shell", hookName: hookName, payload: payload) : nil,
             shellTaskChange: providerID == .claude ? Self.shellTaskChange(hookName: hookName, payload: payload) : nil,
             codexContext: codexContext
         )
@@ -60,7 +62,6 @@ nonisolated struct HookEventMapper {
             default: nil
             }
         case "Stop": (.turnCompleted, .turnCompleted)
-        case "SubagentStart": (.backgroundStarted, nil)
         case "SubagentStop": (.backgroundStopped, nil)
         case "StopFailure": (.failed, .error)
         case "PostModelRequest" where providerID == .codex && ((payload["kind"] as? String).map { $0 == "sampling" } ?? true):
@@ -85,28 +86,37 @@ nonisolated struct HookEventMapper {
     private static let taskIDCharacters = CharacterSet(charactersIn: "ABCDEFGHIJKLMNOPQRSTUVWXYZabcdefghijklmnopqrstuvwxyz0123456789")
 
     /// PostToolUse fires when Bash moves to the background, before the next Stop snapshot.
-    private static func shellTaskChange(hookName: String, payload: [String: Any]) -> ShellTaskChange? {
+    private static func shellTaskChange(hookName: String, payload: [String: Any]) -> TaskChange? {
         guard hookName == "PostToolUse", let output = payload["tool_response"] as? [String: Any] else { return nil }
         switch payload["tool_name"] as? String {
         case "Bash":
-            return taskID(output["backgroundTaskId"]).map(ShellTaskChange.started)
+            return taskID(output["backgroundTaskId"]).map(TaskChange.started)
         case "TaskStop":
-            return taskID(output["task_id"]).map(ShellTaskChange.stopped)
+            return taskID(output["task_id"]).map(TaskChange.stopped)
         default:
             return nil
         }
     }
 
-    /// In-flight shells from a Stop hook. Commands and descriptions in `background_tasks` are never read.
-    private static func shellTaskIDs(hookName: String, payload: [String: Any]) -> [String]? {
+    private static func backgroundLaunch(hookName: String, payload: [String: Any]) -> String? {
+        guard hookName == "PostToolUse", let tool = payload["tool_name"] as? String,
+              tool == "Agent" || tool == "Task",
+              let output = payload["tool_response"] as? [String: Any],
+              output["status"] as? String == "async_launched"
+        else { return nil }
+        return agentIdentifier(output["agentId"])
+    }
+
+    /// In-flight tasks from a Stop hook. Commands and descriptions are never read.
+    private static func taskIDs(ofType type: String, hookName: String, payload: [String: Any]) -> [String]? {
         guard hookName == "Stop" || hookName == "SubagentStop",
               let tasks = payload["background_tasks"] as? [Any]
         else { return nil }
         var ids: [String] = []
         var seen = Set<String>()
         for case let task as [String: Any] in tasks {
-            guard task["type"] as? String == "shell",
-                  let id = taskID(task["id"]),
+            guard task["type"] as? String == type,
+                  let id = type == "shell" ? taskID(task["id"]) : agentIdentifier(task["id"]),
                   seen.insert(id).inserted
             else { continue }
             ids.append(id)
@@ -130,7 +140,11 @@ nonisolated struct HookEventMapper {
 
     /// Background skills are counted by this opaque id. Their descriptions are never read.
     private static func agentID(_ payload: [String: Any]) -> String? {
-        guard let id = payload["agent_id"] as? String else { return nil }
+        agentIdentifier(payload["agent_id"])
+    }
+
+    private static func agentIdentifier(_ value: Any?) -> String? {
+        guard let id = value as? String else { return nil }
         let trimmed = id.trimmingCharacters(in: .whitespacesAndNewlines)
         guard !trimmed.isEmpty else { return nil }
         return String(trimmed.prefix(64))

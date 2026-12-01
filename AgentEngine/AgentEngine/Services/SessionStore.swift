@@ -41,6 +41,8 @@ final class SessionStore: ObservableObject {
         if session.state == .waiting, session.attentionReason == .turnCompleted {
             session.state = .completed
         }
+        // Older builds counted foreground subagents too. Fresh hooks rebuild this set with confirmed IDs.
+        if session.backgroundAgentTracking == nil { session.backgroundAgentIDs = [] }
         return session
     }
     
@@ -50,9 +52,7 @@ final class SessionStore: ObservableObject {
             let key = SessionKey(providerID: .claude, externalSessionID: report.sessionID)
             if visible[key] != nil { continue }
 
-            if let parentID = report.parentSessionID,
-               let parent = visible[SessionKey(providerID: .claude, externalSessionID: parentID)] {
-                var row = parent
+            if let key = displayParent(for: report), var row = visible[key] {
                 var forks = row.claudeForks ?? [:]
                 // The registry PID can be a wrapper around the worker that sends hooks.
                 let pid = forks.first { $0.value.sessionID == report.sessionID }?.key ?? report.processID
@@ -74,6 +74,21 @@ final class SessionStore: ObservableObject {
             }
         }
         return visible.values.sorted { $0.createdAt < $1.createdAt }
+    }
+
+    private func displayParent(for report: ClaudeBackgroundSessions.Report) -> SessionKey? {
+        guard let parentID = report.parentSessionID else { return nil }
+        let parent = SessionKey(providerID: .claude, externalSessionID: parentID)
+        if sessions[parent] != nil { return parent }
+
+        // A resumed project can have a new conversation ID. Group the work with its tab only when that tab is unique.
+        let project = URL(fileURLWithPath: report.workingDirectory).resolvingSymlinksInPath().path
+        let candidates = sessions.values.filter { session in
+            guard session.id.providerID == .claude, let directory = session.workingDirectory else { return false }
+            return URL(fileURLWithPath: directory).resolvingSymlinksInPath().path == project
+        }
+        guard candidates.count == 1, let terminal = candidates.first, terminal.terminalContext?.agentProcessID != nil else { return nil }
+        return terminal.id
     }
     
     var globalState: AgentSessionState {
@@ -157,7 +172,6 @@ final class SessionStore: ObservableObject {
         session.approvalToolID = nil
         session.codexApproval = nil
         session.codexModelFailure = nil
-        session.backgroundAgentIDs = []
         session.mainTurnFinished = false
         session.updatedAt = .now
         sessions[key] = session

@@ -19,7 +19,8 @@ Each row shows the project name and its context usage. The provider header shows
 Clicking a standalone Claude background row opens its project folder.
 
 Sessions disappear by themselves when the agent exits.
-Busy Claude forks appear in the parent row’s background-task count. An idle parent shows **Working in background** while its fork is busy. A busy Claude background session with no matching parent gets its own row.
+Busy Claude forks appear in the parent row’s background-task count. When the parent closes, a fork can appear on the project’s only open Claude tab. The row shows **Working** and the counter’s tooltip shows **Working in background**. A busy background session gets its own row when there is no clear tab match.
+The tooltip distinguishes background subagents from separate background sessions. When a turn pauses with subagents in flight, **Done** waits for the parent’s next completion or idle signal.
 The shell icon includes background shells from the interactive session and its forks.
 
 ## How it works

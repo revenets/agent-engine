@@ -256,16 +256,22 @@ final class HookEventMapperTests: XCTestCase {
         XCTAssertEqual(detections, 1)
     }
 
-    func testBackgroundSkillHooksCarryOnlyTheAgentID() {
+    func testOnlyAnAsyncAgentToolResultConfirmsABackgroundLaunch() {
         var start = payload("SubagentStart")
         start["agent_id"] = "agent-1"
         start["agent_type"] = "pr-hunter"
         var stop = payload("SubagentStop")
         stop["agent_id"] = "  agent-1  "
 
-        let started = claude.event(from: start, terminal: nil)
-        XCTAssertEqual(started?.type, .backgroundStarted)
-        XCTAssertEqual(started?.agentID, "agent-1")
+        XCTAssertNil(claude.event(from: start, terminal: nil))
+        var launched = payload("PostToolUse")
+        launched["tool_name"] = "Agent"
+        launched["tool_response"] = ["status": "async_launched", "agentId": "agent-1"]
+        let started = claude.event(from: launched, terminal: nil)
+        XCTAssertEqual(started?.type, .progress)
+        XCTAssertEqual(started?.backgroundSubagentStartedID, "agent-1")
+        launched["tool_response"] = ["status": "completed", "agentId": "agent-1"]
+        XCTAssertNil(claude.event(from: launched, terminal: nil)?.backgroundSubagentStartedID)
         XCTAssertEqual(claude.event(from: stop, terminal: nil)?.type, .backgroundStopped)
         XCTAssertNil(claude.event(from: payload("SubagentStart"), terminal: nil))
     }
@@ -279,6 +285,7 @@ final class HookEventMapperTests: XCTestCase {
         ]
         let event = try XCTUnwrap(claude.event(from: stop, terminal: nil))
         XCTAssertEqual(event.shellTaskIDs, ["bdykqkf43"])
+        XCTAssertEqual(event.backgroundSubagentIDs, ["agent-1"])
         let encoded = String(decoding: try JSONEncoder().encode(event), as: UTF8.self)
         XCTAssertFalse(encoded.contains("secret"))
         XCTAssertFalse(encoded.contains("hidden"))
@@ -287,6 +294,31 @@ final class HookEventMapperTests: XCTestCase {
         var cleared = payload("Stop")
         cleared["background_tasks"] = []
         XCTAssertEqual(claude.event(from: cleared, terminal: nil)?.shellTaskIDs, [])
+    }
+
+    func testClaudeWaitsForParentAfterTheLastBackgroundSubagentReturns() throws {
+        let store = SessionStore()
+        let now = Date.now
+        func send(_ hook: String, at offset: TimeInterval, fields: [String: Any] = [:]) throws {
+            let input = payload(hook).merging(fields) { _, value in value }
+            store.receive(try XCTUnwrap(claude.event(from: input, terminal: nil, now: now + offset)))
+        }
+        try send("SessionStart", at: 0)
+        try send("Stop", at: 3, fields: [
+            "background_tasks": [["id": "agent-1", "type": "subagent"], ["id": "baaaaaaaa", "type": "shell"]]
+        ])
+        XCTAssertEqual(store.sortedSessions.first?.backgroundAgentIDs, ["agent-1"])
+        XCTAssertEqual(store.sortedSessions.first?.state, .running)
+        try send("SubagentStop", at: 4, fields: ["agent_id": "agent-1", "background_tasks": []])
+        XCTAssertEqual(store.sortedSessions.first?.backgroundTaskCount, 0)
+        XCTAssertEqual(store.sortedSessions.first?.state, .running)
+
+        try send("PostToolUse", at: 2, fields: [
+            "tool_name": "Agent", "tool_response": ["status": "async_launched", "agentId": "agent-1"]
+        ])
+        XCTAssertEqual(store.sortedSessions.first?.backgroundTaskCount, 0)
+        try send("Stop", at: 5)
+        XCTAssertEqual(store.sortedSessions.first?.state, .completed)
     }
 
     func testFourBackgroundBashLaunchesStayVisibleWithoutRecentOutputOrAStopHook() throws {
@@ -443,6 +475,14 @@ final class HookEventMapperTests: XCTestCase {
 
 @MainActor
 final class ClaudeBackgroundSessionTests: XCTestCase {
+    func testRecognizesDirectVersionedClaudeWorkers() {
+        XCTAssertTrue(TerminalDetector.isClaudeExecutable("/Users/me/.local/share/claude/versions/2.1.333"))
+        XCTAssertTrue(TerminalDetector.isClaudeExecutable("/Users/me/.local/share/claude/versions/2.1.333-beta.1"))
+        XCTAssertTrue(TerminalDetector.isClaudeExecutable("/opt/homebrew/bin/claude"))
+        XCTAssertFalse(TerminalDetector.isClaudeExecutable("/Users/me/.local/share/another-app/versions/2.1.333"))
+        XCTAssertFalse(TerminalDetector.isClaudeExecutable("/Users/me/.local/share/claude/versions/2.1.333-helper/other"))
+    }
+
     func testReadsOnlyLiveBackgroundRecordsBeforeAnyToolHooks() throws {
         let directory = FileManager.default.temporaryDirectory.appendingPathComponent(UUID().uuidString, isDirectory: true)
         try FileManager.default.createDirectory(at: directory, withIntermediateDirectories: true)

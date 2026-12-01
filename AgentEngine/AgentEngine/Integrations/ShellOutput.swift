@@ -37,7 +37,7 @@ nonisolated enum ShellOutputFile {
     }
 
     private static func visibleOutputs(sessionID: String, workingDirectory: String?, ids: Set<String>,
-                                       tracking: AgentSession.ShellTaskTracking?, now: Date, root: URL) -> [URL] {
+                                       tracking: AgentSession.TaskTracking?, now: Date, root: URL) -> [URL] {
         guard let directory = tasksDirectory(sessionID: sessionID, workingDirectory: workingDirectory, root: root) else { return [] }
         let cutoff = max(now.addingTimeInterval(-20), tracking?.snapshotAt ?? .distantPast)
         let recent = recentTaskIDs(in: directory, after: cutoff).filter { tracking?.changedAt[$0] == nil }

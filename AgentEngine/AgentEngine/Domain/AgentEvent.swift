@@ -34,7 +34,7 @@ struct TerminalContext: Codable, Equatable, Sendable {
     var agentProcessID: Int32?
 }
 
-enum ShellTaskChange: Codable, Equatable, Sendable {
+enum TaskChange: Codable, Equatable, Sendable {
     case started(String)
     case stopped(String)
 }
@@ -67,10 +67,13 @@ struct AgentEvent: Codable, Identifiable, Sendable {
     var toolUseID: String? = nil
     /// Opaque id of a background skill. Descriptions and prompts are never stored.
     var agentID: String? = nil
+    /// Claude's active background subagents, when a hook includes its task list.
+    var backgroundSubagentIDs: [String]? = nil
+    var backgroundSubagentStartedID: String? = nil
     /// Running background shells, when this event reported the list. Nil leaves the session's shells unchanged.
     var shellTaskIDs: [String]? = nil
     /// A background Bash launch or a successful TaskStop reported by a tool hook.
-    var shellTaskChange: ShellTaskChange? = nil
+    var shellTaskChange: TaskChange? = nil
     var codexContext: CodexHookContext? = nil
     var claudeForkActivity: ClaudeForkActivity? = nil
 

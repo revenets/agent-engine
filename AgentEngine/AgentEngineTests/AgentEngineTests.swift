@@ -108,12 +108,15 @@ final class AgentEngineTests: XCTestCase {
         )
     }
 
-    func testClaudeBackgroundWorkFromAnotherConversationGetsItsOwnRow() throws {
+    func testClaudeBackgroundWorkGetsItsOwnRowWhenTheProjectHasMultipleTabs() throws {
         let store = SessionStore()
         let start = Date.now
         let foreground = makeEvent(type: .sessionStarted, providerID: .claude, externalSessionID: "foreground",
                                    timestamp: start)
         store.receive(foreground)
+        let second = makeEvent(type: .sessionStarted, providerID: .claude, externalSessionID: "other-tab",
+                               timestamp: start + 1, terminal: TerminalContext(agentProcessID: 11))
+        store.receive(second)
         let job = ClaudeBackgroundSessions.Report(processID: 42, sessionID: "background", parentSessionID: "old-session",
                                                  workingDirectory: "/tmp/test-project", createdAt: start - 60,
                                                  statusUpdatedAt: start + 1, isWorking: true)
@@ -126,8 +129,28 @@ final class AgentEngineTests: XCTestCase {
         XCTAssertEqual(store.globalState, .running)
 
         store.updateClaudeBackgroundSessions([])
-        XCTAssertEqual(store.sortedSessions.map(\.id), [foreground.sessionKey])
+        XCTAssertEqual(store.sortedSessions.map(\.id), [foreground.sessionKey, second.sessionKey])
         XCTAssertEqual(store.globalState, .idle)
+    }
+
+    func testClaudeForkFromAnOldConversationUsesTheOnlyTabForItsProject() throws {
+        let store = SessionStore()
+        let start = Date.now
+        let terminal = TerminalContext(applicationBundleID: "com.apple.Terminal", tty: "/dev/ttys001", agentProcessID: 10)
+        let foreground = makeEvent(type: .sessionStarted, providerID: .claude, externalSessionID: "new-conversation",
+                                   timestamp: start, terminal: terminal)
+        store.receive(foreground)
+        store.updateClaudeBackgroundSessions([
+            .init(processID: 42, sessionID: "background", parentSessionID: "old-conversation",
+                  workingDirectory: "/tmp/test-project", createdAt: start - 60, statusUpdatedAt: start + 1, isWorking: true)
+        ])
+
+        XCTAssertEqual(store.sortedSessions.count, 1)
+        let row = try XCTUnwrap(store.sortedSessions.first)
+        XCTAssertEqual(row.displayState, .running)
+        XCTAssertEqual(row.backgroundTaskCount, 1)
+        XCTAssertEqual(row.terminalContext, terminal)
+        XCTAssertEqual(row.id, foreground.sessionKey)
     }
 
     func testClaudeBackgroundWorkUsesItsParentRowWhenTheConversationMatches() throws {
@@ -238,7 +261,7 @@ final class AgentEngineTests: XCTestCase {
         }
     }
 
-    func testBackgroundTasksHoldDoneUntilTheLastOneFinishes() {
+    func testBackgroundTasksHoldDoneUntilTheParentConfirmsCompletion() {
         let reducer = StateReducer()
         let started = reducer.reduce(makeSession(state: .running), event: makeEvent(type: .backgroundStarted, agentID: "skill-a"))
         XCTAssertEqual(started.backgroundTaskCount, 1)
@@ -255,7 +278,15 @@ final class AgentEngineTests: XCTestCase {
         XCTAssertEqual(oneLeft.state, .running)
         XCTAssertEqual(oneLeft.backgroundTaskCount, 1)
 
-        let done = reducer.reduce(oneLeft, event: makeEvent(type: .backgroundStopped, agentID: "skill-b"))
+        let allReturned = reducer.reduce(oneLeft, event: makeEvent(type: .backgroundStopped, agentID: "skill-b"))
+        XCTAssertEqual(allReturned.state, .running)
+        XCTAssertEqual(allReturned.backgroundTaskCount, 0)
+        XCTAssertEqual(reducer.reduce(allReturned, event: makeEvent(type: .agentIdle)).state, .completed)
+
+        let resumed = reducer.reduce(allReturned, event: makeEvent(type: .progress))
+        XCTAssertEqual(resumed.state, .running)
+        XCTAssertFalse(resumed.mainTurnFinished)
+        let done = reducer.reduce(resumed, event: makeEvent(type: .turnCompleted))
         XCTAssertEqual(done.state, .completed)
         XCTAssertEqual(done.backgroundTaskCount, 0)
     }
@@ -303,7 +334,7 @@ final class AgentEngineTests: XCTestCase {
         let store = SessionStore()
         let start = Date(timeIntervalSince1970: 1_700_000_000)
         func event(_ type: AgentEventType, at seconds: TimeInterval, ids: [String]? = nil,
-                   change: ShellTaskChange? = nil) -> AgentEvent {
+                   change: TaskChange? = nil) -> AgentEvent {
             makeEvent(type: type, providerID: .claude, timestamp: start.addingTimeInterval(seconds),
                       shellTaskIDs: ids, shellTaskChange: change)
         }
@@ -608,7 +639,7 @@ private extension AgentEngineTests {
         id: UUID = UUID(),
         agentID: String? = nil,
         shellTaskIDs: [String]? = nil,
-        shellTaskChange: ShellTaskChange? = nil,
+        shellTaskChange: TaskChange? = nil,
         terminal: TerminalContext? = nil
     ) -> AgentEvent {
         AgentEvent(
