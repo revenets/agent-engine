@@ -19,10 +19,12 @@ nonisolated struct HookConfigurator {
 
     enum ConfigurationError: LocalizedError {
         case unreadable(URL)
+        case invalidHooks(URL)
 
         var errorDescription: String? {
             switch self {
             case .unreadable(let url): AppLanguage.current.string("%@ is not valid JSON, so it was left unchanged.", url.path)
+            case .invalidHooks(let url): AppLanguage.current.string("%@ contains an invalid hooks configuration and was left unchanged.", url.path)
             }
         }
     }
@@ -40,8 +42,17 @@ nonisolated struct HookConfigurator {
     /// installed only when the user has none of their own.
     var managesStatusLine = false
 
-    var command: String { "\"\(executablePath)\" hook \(providerID.rawValue)" }
-    var statusLineCommand: String { "\"\(executablePath)\" statusline \(providerID.rawValue)" }
+    private var quotedExecutable: String {
+        let escaped = executablePath
+            .replacingOccurrences(of: "\\", with: "\\\\")
+            .replacingOccurrences(of: "\"", with: "\\\"")
+            .replacingOccurrences(of: "$", with: "\\$")
+            .replacingOccurrences(of: "`", with: "\\`")
+        return "\"\(escaped)\""
+    }
+
+    var command: String { "\(quotedExecutable) hook \(providerID.rawValue)" }
+    var statusLineCommand: String { "\(quotedExecutable) statusline \(providerID.rawValue)" }
     var backupURL: URL { configURL.appendingPathExtension("agent-engine-backup") }
 
     static func claude(home: URL = FileManager.default.homeDirectoryForCurrentUser,
@@ -110,8 +121,10 @@ nonisolated struct HookConfigurator {
     }
 
     func connect() throws {
-        var root = try readRoot() ?? [:]
-        var hooks = Self.removingOwned(from: root["hooks"] as? [String: Any] ?? [:])
+        let original = try readRoot() ?? [:]
+        var root = original
+        let existing = try hookTree(in: root)
+        var hooks = Self.removingOwned(from: existing)
         for event in events {
             var group: [String: Any] = [
                 "hooks": [["type": "command", "command": command, "timeout": Self.timeoutSeconds]],
@@ -123,25 +136,32 @@ nonisolated struct HookConfigurator {
         if managesStatusLine, root["statusLine"] == nil || Self.statusLineCommand(in: root).map(Self.isOwnedStatusLine) == true {
             root["statusLine"] = ["type": "command", "command": statusLineCommand, "padding": 0]
         }
-        try write(root)
+        try write(root, replacing: original)
     }
 
     func disconnect() throws {
-        guard var root = try readRoot() else { return }
-        if let hooks = root["hooks"] as? [String: Any] {
+        guard let original = try readRoot() else { return }
+        var root = original
+        if root["hooks"] != nil {
+            let hooks = try hookTree(in: root)
             let remaining = Self.removingOwned(from: hooks)
             root["hooks"] = remaining.isEmpty ? nil : remaining
         }
-        if Self.statusLineCommand(in: root).map(Self.isOwnedStatusLine) == true {
+        if managesStatusLine, Self.statusLineCommand(in: root).map(Self.isOwnedStatusLine) == true {
             root["statusLine"] = nil
         }
-        try write(root)
+        try write(root, replacing: original)
     }
 
     // MARK: - File access
 
     private func readRoot() throws -> [String: Any]? {
-        guard let data = try? Data(contentsOf: configURL) else { return nil }
+        let data: Data
+        do {
+            data = try Data(contentsOf: configURL)
+        } catch let error as CocoaError where error.code == .fileReadNoSuchFile {
+            return nil
+        }
         if data.allSatisfy({ $0 == 0x20 || $0 == 0x0A || $0 == 0x0D || $0 == 0x09 }) { return [:] }
         guard let root = (try? JSONSerialization.jsonObject(with: data)) as? [String: Any] else {
             throw ConfigurationError.unreadable(configURL)
@@ -149,14 +169,15 @@ nonisolated struct HookConfigurator {
         return root
     }
 
-    private func write(_ root: [String: Any]) throws {
+    private func write(_ root: [String: Any], replacing original: [String: Any]) throws {
+        guard !NSDictionary(dictionary: root).isEqual(to: original) else { return }
+        let data = try JSONSerialization.data(withJSONObject: root, options: [.prettyPrinted, .sortedKeys, .withoutEscapingSlashes])
         let fileManager = FileManager.default
         try fileManager.createDirectory(at: configURL.deletingLastPathComponent(), withIntermediateDirectories: true)
         if fileManager.fileExists(atPath: configURL.path) {
             try? fileManager.removeItem(at: backupURL)
             try fileManager.copyItem(at: configURL, to: backupURL)
         }
-        let data = try JSONSerialization.data(withJSONObject: root, options: [.prettyPrinted, .sortedKeys, .withoutEscapingSlashes])
         try data.write(to: configURL, options: .atomic)
     }
 
@@ -170,8 +191,20 @@ nonisolated struct HookConfigurator {
         (group["hooks"] as? [[String: Any]] ?? []).compactMap { $0["command"] as? String }
     }
 
+    private func hookTree(in root: [String: Any]) throws -> [String: Any] {
+        guard let value = root["hooks"] else { return [:] }
+        guard let hooks = value as? [String: Any] else { throw ConfigurationError.invalidHooks(configURL) }
+        for event in events {
+            guard let value = hooks[event.name] else { continue }
+            guard let groups = value as? [[String: Any]], groups.allSatisfy({ $0["hooks"] is [[String: Any]] }) else {
+                throw ConfigurationError.invalidHooks(configURL)
+            }
+        }
+        return hooks
+    }
+
     private static func isOwned(_ command: String) -> Bool {
-        command.contains(ownershipMarker)
+        isOwnedCommand(command, marker: ownershipMarker)
     }
 
     private static func statusLineCommand(in root: [String: Any]) -> String? {
@@ -179,7 +212,16 @@ nonisolated struct HookConfigurator {
     }
 
     private static func isOwnedStatusLine(_ command: String) -> Bool {
-        command.contains(statusLineOwnershipMarker)
+        isOwnedCommand(command, marker: statusLineOwnershipMarker)
+    }
+
+    private static func isOwnedCommand(_ command: String, marker: String) -> Bool {
+        guard command.hasPrefix("\"/"), let suffix = command.range(of: marker, options: .backwards),
+              HookEventMapper.supportedProviders.contains(ProviderID(rawValue: String(command[suffix.upperBound...]))),
+              command[command.index(after: command.startIndex)..<suffix.lowerBound]
+                 .range(of: #"^(?:[^"\\]|\\.)*$"#, options: .regularExpression) != nil
+        else { return false }
+        return true
     }
 
     private static func removingOwned(from hooks: [String: Any]) -> [String: Any] {
@@ -189,6 +231,7 @@ nonisolated struct HookConfigurator {
             let kept = groups.compactMap { group -> [String: Any]? in
                 guard let handlers = group["hooks"] as? [[String: Any]] else { return group }
                 let remaining = handlers.filter { !isOwned($0["command"] as? String ?? "") }
+                guard remaining.count < handlers.count else { return group }
                 if remaining.isEmpty { return nil }
                 var updated = group
                 updated["hooks"] = remaining

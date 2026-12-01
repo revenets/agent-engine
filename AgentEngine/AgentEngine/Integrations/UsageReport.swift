@@ -1,3 +1,4 @@
+import CoreFoundation
 import Foundation
 
 /// Extracts token usage from provider payloads. Like `HookEventMapper`, it reads numeric fields
@@ -12,7 +13,7 @@ nonisolated enum UsageReport {
         let usage = SessionUsage(
             providerID: .claude,
             sessionID: sessionID,
-            contextPercent: number(context?["used_percentage"]),
+            contextPercent: percentage(context?["used_percentage"]),
             contextTokens: nil,
             fiveHour: window(limits?["five_hour"]),
             sevenDay: window(limits?["seven_day"]),
@@ -31,13 +32,14 @@ nonisolated enum UsageReport {
               (payload["agent_id"] as? String ?? "").isEmpty,
               (payload["kind"] as? String).map({ $0 == "sampling" }) ?? true,
               let sessionID = payload["session_id"] as? String, !sessionID.isEmpty,
-              let tokens = (payload["token_usage"] as? [String: Any]).flatMap({ number($0["input_tokens"]) })
+              let count = (payload["token_usage"] as? [String: Any]).flatMap({ number($0["input_tokens"]) }),
+              let tokens = Int(exactly: count), tokens >= 0
         else { return nil }
         let model = (payload["model"] as? String).flatMap(modelSlug)
         let window = contextWindow?(model)
-        let percent = window.flatMap { CodexContextWindow.percent(tokens: Int(tokens), window: $0) }
+        let percent = window.flatMap { CodexContextWindow.percent(tokens: tokens, window: $0) }
         return SessionUsage(providerID: .codex, sessionID: sessionID,
-                            contextPercent: percent, contextTokens: Int(tokens), model: model)
+                            contextPercent: percent, contextTokens: tokens, model: model)
     }
 
     /// A model slug from the hook. Free text is ignored.
@@ -55,7 +57,7 @@ nonisolated enum UsageReport {
             for case let row as [String: Any] in rows {
                 guard let name = row["display_name"] as? String,
                       name.trimmingCharacters(in: .whitespacesAndNewlines).caseInsensitiveCompare("Fable") == .orderedSame,
-                      let used = number(row["utilization"] ?? row["used_percentage"]),
+                      let used = percentage(row["utilization"] ?? row["used_percentage"]),
                       let resetsAt = resetDate(row["resets_at"])
                 else { continue }
                 return SessionUsage.Window(usedPercent: used, resetsAt: resetsAt)
@@ -66,14 +68,22 @@ nonisolated enum UsageReport {
 
     private static func window(_ value: Any?) -> SessionUsage.Window? {
         guard let window = value as? [String: Any],
-              let used = number(window["used_percentage"]),
+              let used = percentage(window["used_percentage"]),
               let resetsAt = number(window["resets_at"])
         else { return nil }
         return SessionUsage.Window(usedPercent: used, resetsAt: Date(timeIntervalSince1970: resetsAt))
     }
 
-    private static func number(_ value: Any?) -> Double? {
-        (value as? NSNumber).map(\.doubleValue)
+    static func number(_ value: Any?) -> Double? {
+        guard let number = value as? NSNumber, CFGetTypeID(number) != CFBooleanGetTypeID(),
+              number.doubleValue.isFinite
+        else { return nil }
+        return number.doubleValue
+    }
+
+    static func percentage(_ value: Any?) -> Double? {
+        guard let value = number(value), SessionUsage.roundedPercentage(value) != nil else { return nil }
+        return value
     }
 
     /// `five_hour` uses unix seconds. A scoped row may use that or an ISO 8601 timestamp.

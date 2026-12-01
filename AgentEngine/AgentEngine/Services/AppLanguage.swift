@@ -10,7 +10,7 @@ import ObjectiveC
 
 /// Language of the Settings screen. The widget and menu stay in English,
 /// because those strings are not in the catalog.
-enum AppLanguage: String, CaseIterable, Identifiable {
+nonisolated enum AppLanguage: String, CaseIterable, Identifiable {
     case system
     case en
     case de
@@ -60,12 +60,12 @@ enum AppLanguage: String, CaseIterable, Identifiable {
     }
 
     /// Installs the language saved from Settings, before any localized text is shown.
-    static func applyStored() {
+    @MainActor static func applyStored() {
         let stored = UserDefaults.standard.string(forKey: storageKey)
         (stored.flatMap(AppLanguage.init(rawValue:)) ?? .system).apply()
     }
 
-    func apply() {
+    @MainActor func apply() {
         switch self {
         case .system:
             UserDefaults.standard.removeObject(forKey: "AppleLanguages")

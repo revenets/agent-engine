@@ -14,25 +14,32 @@ nonisolated struct UsageDirectory {
     func write(_ usage: SessionUsage) throws {
         try FileManager.default.createDirectory(at: directory, withIntermediateDirectories: true,
                                                 attributes: [.posixPermissions: 0o700])
-        let data = try JSONEncoder().encode(usage)
+        let encoder = JSONEncoder()
+        encoder.outputFormatting = .sortedKeys
+        let data = try encoder.encode(usage)
         let url = fileURL(for: usage.key)
         // Status lines re-run constantly; skipping unchanged data avoids waking the app.
-        if (try? Data(contentsOf: url)) == data { return }
+        if let attributes = try? url.resourceValues(forKeys: [.fileSizeKey, .isRegularFileKey]),
+           attributes.isRegularFile == true, attributes.fileSize == data.count,
+           (try? Data(contentsOf: url)) == data { return }
         try data.write(to: url, options: .atomic)
     }
 
     /// Reads every report, deleting ones older than `maxAge`. Returns each report with its modification date.
     func readAll(maxAge: TimeInterval, now: Date = .now) -> [(usage: SessionUsage, updatedAt: Date)] {
+        let keys: Set<URLResourceKey> = [.contentModificationDateKey, .fileSizeKey, .isRegularFileKey]
         let files = (try? FileManager.default.contentsOfDirectory(
-            at: directory, includingPropertiesForKeys: [.contentModificationDateKey], options: [.skipsHiddenFiles])) ?? []
+            at: directory, includingPropertiesForKeys: Array(keys), options: [.skipsHiddenFiles])) ?? []
         return files.filter { $0.pathExtension == "json" }.compactMap { url in
-            guard let modified = try? url.resourceValues(forKeys: [.contentModificationDateKey]).contentModificationDate
+            guard let attributes = try? url.resourceValues(forKeys: keys),
+                  attributes.isRegularFile == true, let modified = attributes.contentModificationDate
             else { return nil }
             guard now.timeIntervalSince(modified) < maxAge else {
                 try? FileManager.default.removeItem(at: url)
                 return nil
             }
-            guard let data = try? Data(contentsOf: url), data.count <= Self.maxFileSize,
+            guard let size = attributes.fileSize, size <= Self.maxFileSize,
+                  let data = try? Data(contentsOf: url), data.count <= Self.maxFileSize,
                   let usage = try? JSONDecoder().decode(SessionUsage.self, from: data)
             else { return nil }
             return (usage, modified)
@@ -121,7 +128,8 @@ final class UsageStore: ObservableObject {
            let window = codexContextWindow(usage.model) {
             return CodexContextWindow.percent(tokens: tokens, window: window)
         }
-        return usage.contextPercent
+        guard let value = usage.contextPercent, SessionUsage.roundedPercentage(value) != nil else { return nil }
+        return value
     }
 
     /// This session's context, e.g. "61% context" or "5K context".

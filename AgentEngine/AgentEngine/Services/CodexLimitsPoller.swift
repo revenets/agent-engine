@@ -30,13 +30,11 @@ final class CodexLimitsPoller {
     }
 
     private func refresh(now: Date = .now) {
-        let codexSessions = store.sessions.values.filter { $0.id.providerID == .codex }
-        guard !codexSessions.isEmpty, !isReading,
+        guard store.sessions.keys.contains(where: { $0.providerID == .codex }), !isReading,
               lastRead.map({ now.timeIntervalSince($0) >= Self.interval }) ?? true
         else { return }
-        let processIDs = codexSessions.compactMap { $0.terminalContext?.agentProcessID }
-            .filter { TerminalDetector.isAgentRunning(processID: $0, providerID: .codex) }
-        guard let executable = CodexRateLimits.executable(runningAgentProcessIDs: processIDs) else { return }
+        let configuredPath = UserDefaults.standard.string(forKey: CodexRateLimits.executablePathKey)
+        guard let executable = CodexRateLimits.executable(configuredPath: configuredPath) else { return }
 
         isReading = true
         lastRead = now

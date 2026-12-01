@@ -13,11 +13,14 @@ Every running agent session gets a row in a floating list:
 | Idle | Session open, nothing happening | — |
 | Disconnected | No news from a "Working" agent for 30 minutes | — |
 
-Each row also shows the project name, plan usage (`5h 46%`), context usage (`61% context`) and the weekly limit (`7d 69%`).
+Each row shows the project name and its context usage. The provider header shows shared plan limits such as `5h 46%` and `7d 69%`.
 
 **Clicking a row** brings you to that agent's terminal: the exact Terminal or iTerm2 tab, or the right window and terminal in Cursor / VS Code. It also clears a Done status; the small button on a waiting or failed row resets it without switching apps.
+Clicking a standalone Claude background row opens its project folder.
 
 Sessions disappear by themselves when the agent exits.
+Busy Claude forks appear in the parent row’s background-task count. An idle parent shows **Working in background** while its fork is busy. A busy Claude background session with no matching parent gets its own row.
+The shell icon includes background shells from the interactive session and its forks.
 
 ## How it works
 
@@ -63,6 +66,7 @@ Click the Agent Engine icon in the menu bar → **Settings…**
 
 1. **Agents** — click **Connect** for Claude Code and/or Codex CLI. Your existing config is backed up next to it (`*.agent-engine-backup`) before anything is changed.
    - Codex: after connecting, run `/hooks` inside Codex once and trust the Agent Engine hooks.
+   - For a custom Codex installation, set **Codex executable for plan limits** to the executable in Settings → Agents.
    - Agents that were already running pick the hooks up when restarted.
 2. **Editor terminals** — if you run agents in Cursor or VS Code terminals, click **Install** to add the small companion extension, then reload the editor windows. It lets a click jump to the exact window and terminal.
 3. **General** — optionally enable *Launch at login*, turn the floating list or sounds off, or reset the list's position and size.

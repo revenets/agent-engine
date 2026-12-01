@@ -13,6 +13,32 @@ struct SessionKey: Hashable, Codable, Sendable {
 }
 
 struct AgentSession: Identifiable, Codable, Equatable, Sendable {
+    struct ShellTaskTracking: Codable, Equatable, Sendable {
+        var snapshotAt: Date?
+        /// Per-task updates since the last full list, including removals.
+        var changedAt: [String: Date] = [:]
+    }
+
+    struct CodexApproval: Codable, Equatable, Sendable {
+        let context: CodexHookContext
+        /// PermissionRequest does not identify its tool call. All matching in-flight calls are candidates.
+        var toolIDs: Set<String>
+    }
+
+    struct CodexModelFailure: Codable, Equatable, Sendable {
+        let turnID: String
+        let occurredAt: Date
+    }
+
+    struct ClaudeForkStatus: Codable, Equatable, Sendable {
+        var isWorking: Bool
+        var updatedAt: Date
+        var sessionID: String?
+        var workingDirectory: String?
+        var shellTaskIDs: Set<String>?
+        var shellTaskTracking: ShellTaskTracking?
+    }
+
     let id: SessionKey
     var projectName: String
     var workingDirectory: String?
@@ -21,23 +47,39 @@ struct AgentSession: Identifiable, Codable, Equatable, Sendable {
     var terminalContext: TerminalContext?
     var createdAt: Date
     var updatedAt: Date
+    /// Fork activity can keep a running session fresh without advancing its foreground event watermark.
+    var backgroundActivityAt: Date?
+    var claudeForks: [Int32: ClaudeForkStatus]?
     var waitingSince: Date?
     var lastEventID: UUID?
     var isAcknowledged = false
-    /// The most recent tool that started and hasn't finished; a permission request is for that tool.
+    /// The most recent tool call, used as a fallback for providers without turn and tool metadata.
     var lastStartedToolID: String?
-    /// While approval is pending, only this tool finishing means the request was answered;
-    /// other tools running in parallel can finish meanwhile.
+    /// The tool call named by an approval request, when known.
     var approvalToolID: String?
+    var codexToolsInFlight: [String: CodexHookContext]?
+    var codexApproval: CodexApproval?
+    var codexModelFailure: CodexModelFailure?
     /// Opaque ids of background skills still running. Empty for a session with none.
     @DecodedDefault var backgroundAgentIDs: Set<String> = []
     /// The main turn already stopped. Done waits until `backgroundAgentIDs` is empty.
     @DecodedDefault var mainTurnFinished = false
     /// Opaque ids of background shell commands still running. Their command lines are never stored.
     @DecodedDefault var shellTaskIDs: Set<String> = []
+    var shellTaskTracking: ShellTaskTracking?
+    /// Set on rows created from Claude's live background session list.
+    var isClaudeBackground: Bool?
 
     var needsAction: Bool { state.needsAction }
-    var backgroundTaskCount: Int { backgroundAgentIDs.count }
+    var displayState: AgentSessionState {
+        if (state == .idle || state == .disconnected), claudeForks?.values.contains(where: \.isWorking) == true {
+            return .running
+        }
+        return state
+    }
+    var backgroundTaskCount: Int {
+        backgroundAgentIDs.count + (claudeForks?.values.filter(\.isWorking).count ?? 0)
+    }
     var shellTaskCount: Int { shellTaskIDs.count }
 }
 

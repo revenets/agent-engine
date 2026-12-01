@@ -1,8 +1,8 @@
 import Foundation
 
 /// Claude Code and Codex share the same hook payload shape. Only allowlisted fields are read;
-/// prompts, tool input/output, messages and transcript paths are never touched.
-struct HookEventMapper {
+/// prompts, command text, tool output text, messages and transcript paths are never used.
+nonisolated struct HookEventMapper {
     static let supportedProviders: Set<ProviderID> = [.claude, .codex]
 
     let providerID: ProviderID
@@ -16,8 +16,14 @@ struct HookEventMapper {
         else { return nil }
 
         let cwd = payload["cwd"] as? String
-        let toolUseID = (payload["tool_use_id"] as? String).flatMap { $0.isEmpty ? nil : String($0.prefix(128)) }
+        let toolUseID = Self.hookIdentifier(payload["tool_use_id"])
         let agentID = Self.agentID(payload)
+        let codexContext: CodexHookContext?
+        if providerID == .codex, let turnID = Self.hookIdentifier(payload["turn_id"]) {
+            codexContext = CodexHookContext(turnID: turnID, toolName: Self.hookIdentifier(payload["tool_name"]), agentID: agentID)
+        } else {
+            codexContext = nil
+        }
         if [.backgroundStarted, .backgroundStopped].contains(type), agentID == nil { return nil }
         return AgentEvent(
             schemaVersion: 1,
@@ -28,11 +34,13 @@ struct HookEventMapper {
             externalSessionID: sessionID,
             projectName: Self.projectName(for: cwd),
             workingDirectory: cwd,
-            terminalContext: terminal(),
+            terminalContext: type == .modelRequestCompleted ? nil : terminal(),
             timestamp: now,
             toolUseID: toolUseID,
             agentID: agentID,
-            shellTaskIDs: Self.shellTaskIDs(hookName: hookName, payload: payload)
+            shellTaskIDs: providerID == .claude ? Self.shellTaskIDs(hookName: hookName, payload: payload) : nil,
+            shellTaskChange: providerID == .claude ? Self.shellTaskChange(hookName: hookName, payload: payload) : nil,
+            codexContext: codexContext
         )
     }
 
@@ -55,8 +63,15 @@ struct HookEventMapper {
         case "SubagentStart": (.backgroundStarted, nil)
         case "SubagentStop": (.backgroundStopped, nil)
         case "StopFailure": (.failed, .error)
-        case "PostModelRequest":
-            payload["status"] as? String == "failed" && !Self.isSubagent(payload) ? (.failed, .error) : nil
+        case "PostModelRequest" where providerID == .codex && ((payload["kind"] as? String).map { $0 == "sampling" } ?? true):
+            switch payload["status"] as? String {
+            case "failed" where !Self.isSubagent(payload):
+                (.failed, .error)
+            case "completed" where Self.hookIdentifier(payload["turn_id"]) != nil:
+                (.modelRequestCompleted, nil)
+            default:
+                nil
+            }
         case "Interrupt": (.handled, nil)
         case "SessionEnd": (.sessionEnded, nil)
         default: nil
@@ -68,6 +83,19 @@ struct HookEventMapper {
     }
 
     private static let taskIDCharacters = CharacterSet(charactersIn: "ABCDEFGHIJKLMNOPQRSTUVWXYZabcdefghijklmnopqrstuvwxyz0123456789")
+
+    /// PostToolUse fires when Bash moves to the background, before the next Stop snapshot.
+    private static func shellTaskChange(hookName: String, payload: [String: Any]) -> ShellTaskChange? {
+        guard hookName == "PostToolUse", let output = payload["tool_response"] as? [String: Any] else { return nil }
+        switch payload["tool_name"] as? String {
+        case "Bash":
+            return taskID(output["backgroundTaskId"]).map(ShellTaskChange.started)
+        case "TaskStop":
+            return taskID(output["task_id"]).map(ShellTaskChange.stopped)
+        default:
+            return nil
+        }
+    }
 
     /// In-flight shells from a Stop hook. Commands and descriptions in `background_tasks` are never read.
     private static func shellTaskIDs(hookName: String, payload: [String: Any]) -> [String]? {
@@ -93,6 +121,11 @@ struct HookEventMapper {
               id.unicodeScalars.allSatisfy({ taskIDCharacters.contains($0) })
         else { return nil }
         return id
+    }
+
+    private static func hookIdentifier(_ value: Any?) -> String? {
+        guard let value = value as? String, !value.isEmpty else { return nil }
+        return String(value.prefix(128))
     }
 
     /// Background skills are counted by this opaque id. Their descriptions are never read.

@@ -92,7 +92,8 @@ final class SessionWidgetController {
             .store(in: &cancellables)
 
         store.$sessions
-            .map { !$0.isEmpty }
+            .combineLatest(store.$claudeBackgroundSessions)
+            .map { sessions, background in !sessions.isEmpty || background.contains(where: \.isWorking) }
             .removeDuplicates()
             .combineLatest(
                 center.publisher(for: UserDefaults.didChangeNotification)

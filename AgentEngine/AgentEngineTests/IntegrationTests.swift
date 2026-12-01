@@ -15,6 +15,57 @@ final class HookEventMapperTests: XCTestCase {
         XCTAssertEqual(claude.event(from: resumed, terminal: nil)?.type, .sessionStarted)
     }
 
+    func testForkedWorkBelongsToTheConversationItWasSplitFrom() {
+        let parent = "37a5eade-6fa6-4fd6-9389-b1fb3d1ca726"
+        XCTAssertEqual(
+            TerminalDetector.sessionID(inResumeArgument: "/tmp/claude/projects/smartcoach/\(parent).jsonl"),
+            parent
+        )
+        XCTAssertNil(TerminalDetector.sessionID(inResumeArgument: "/tmp/claude/projects/smartcoach/notes.txt"))
+
+        let fork = AgentEvent(schemaVersion: 1, id: UUID(), providerID: .claude, type: .progress, reason: nil,
+                              externalSessionID: "73193436-726a-40e6-9822-670b59ef8444", projectName: "smartcoach",
+                              workingDirectory: nil,
+                              terminalContext: TerminalContext(tty: "/dev/ttys013", processIDs: [5, 9], agentProcessID: 5),
+                              timestamp: .now)
+        let terminal = TerminalContext(applicationBundleID: "com.apple.Terminal", tty: "/dev/ttys000",
+                                       processIDs: [9, 4], agentProcessID: 9)
+        let attributed = fork.backgroundActivity(for: parent, terminal: terminal)
+        XCTAssertEqual(attributed.externalSessionID, parent)
+        XCTAssertEqual(attributed.type, .backgroundActivity)
+        XCTAssertEqual(attributed.terminalContext, terminal)
+        XCTAssertEqual(attributed.claudeForkActivity?.processID, 5)
+        XCTAssertEqual(attributed.claudeForkActivity?.sessionID, fork.externalSessionID)
+        XCTAssertEqual(attributed.claudeForkActivity?.isWorking, true)
+
+        let detached = fork.backgroundActivity(for: parent, terminal: nil)
+        XCTAssertEqual(detached.externalSessionID, parent)
+        XCTAssertNil(detached.terminalContext)
+        XCTAssertNil(TerminalDetector.resumedSessionID(processID: getpid()))
+    }
+
+    func testHookPayloadReadStopsAtTheByteLimit() throws {
+        let url = FileManager.default.temporaryDirectory.appendingPathComponent(UUID().uuidString)
+        defer { try? FileManager.default.removeItem(at: url) }
+        let data = Data(#"{"key":"value"}"#.utf8)
+        try data.write(to: url)
+        let input = try FileHandle(forReadingFrom: url)
+        defer { try? input.close() }
+
+        XCTAssertNil(HookCommand.readPayload(from: input, maxBytes: 5))
+        XCTAssertEqual(try input.offset(), 6)
+        try input.seek(toOffset: 0)
+        XCTAssertEqual(HookCommand.readPayload(from: input, maxBytes: data.count)?["key"] as? String, "value")
+    }
+
+    func testClickFollowsTheInteractiveTerminalNotTheBackgroundCopy() {
+        let background = TerminalContext(tty: "/dev/ttys013", processIDs: [5], agentProcessID: nil)
+        let terminal = TerminalContext(applicationBundleID: "com.apple.Terminal", tty: "/dev/ttys000", agentProcessID: 9)
+        XCTAssertEqual(SessionFocusService.focusContext(stored: background, resolved: terminal), terminal)
+        XCTAssertEqual(SessionFocusService.focusContext(stored: terminal, resolved: background), terminal)
+        XCTAssertEqual(SessionFocusService.focusContext(stored: background, resolved: nil), background)
+    }
+
     func testMapsLifecycleHooks() {
         let cases: [(String, AgentEventType)] = [
             ("SessionStart", .sessionStarted), ("UserPromptSubmit", .workStarted), ("PostToolUse", .progress),
@@ -71,12 +122,115 @@ final class HookEventMapperTests: XCTestCase {
         completed["status"] = "completed"
         var subagentFailed = failed
         subagentFailed["agent_id"] = "agent-1"
+        var compactionFailed = failed
+        compactionFailed["kind"] = "background_compaction"
 
         let event = codex.event(from: failed, terminal: nil)
         XCTAssertEqual(event?.type, .failed)
         XCTAssertEqual(event?.reason, .error)
         XCTAssertNil(codex.event(from: completed, terminal: nil))
         XCTAssertNil(codex.event(from: subagentFailed, terminal: nil))
+        XCTAssertNil(codex.event(from: compactionFailed, terminal: nil))
+    }
+
+    func testSuccessfulCodexRetryClearsTheSameTurnsModelFailure() throws {
+        let store = SessionStore()
+        store.receive(try codexEvent("PostModelRequest", at: 2, fields: ["status": "failed"]))
+        store.receive(try codexEvent("PostModelRequest", at: 4, turn: "other-turn", fields: ["status": "completed"]))
+        let worker = try codexEvent("PreToolUse", at: 5, tool: "Bash", call: "worker", fields: ["agent_id": "other"])
+        store.receive(worker)
+        XCTAssertEqual(store.sortedSessions.first?.state, .failed)
+
+        store.receive(try codexEvent("PostModelRequest", at: 3, fields: ["status": "completed"]))
+        XCTAssertEqual(store.sortedSessions.first?.state, .running)
+        XCTAssertEqual(store.sortedSessions.first?.updatedAt, worker.timestamp)
+        XCTAssertNil(store.sortedSessions.first?.attentionReason)
+        XCTAssertNil(store.sortedSessions.first?.codexModelFailure)
+    }
+
+    func testCodexResumesFromErrorWhenTheMainToolStarts() throws {
+        let store = SessionStore()
+        store.receive(try codexEvent("PostModelRequest", at: 2, fields: ["status": "failed"]))
+        store.receive(try codexEvent("PreToolUse", at: 3, tool: "Bash", call: "main"))
+        XCTAssertEqual(store.sortedSessions.first?.state, .running)
+        XCTAssertNil(store.sortedSessions.first?.attentionReason)
+    }
+
+    func testCodexApprovalFollowsTheRequestedToolRatherThanTheLastToolStarted() throws {
+        let store = SessionStore()
+        store.receive(try codexEvent("PreToolUse", at: 1, tool: "Bash", call: "shell"))
+        store.receive(try codexEvent("PreToolUse", at: 2, tool: "apply_patch", call: "edit"))
+        let request = try codexEvent("PermissionRequest", at: 3, tool: "Bash")
+        XCTAssertNil(request.toolUseID)
+        store.receive(request)
+
+        store.receive(try codexEvent("PostToolUse", at: 4, tool: "apply_patch", call: "edit"))
+        XCTAssertEqual(store.sortedSessions.first?.state, .approvalRequired)
+
+        store.receive(try codexEvent("PostToolUse", at: 5, tool: "Bash", call: "shell", turn: "another-turn"))
+        XCTAssertEqual(store.sortedSessions.first?.state, .approvalRequired)
+
+        store.receive(try codexEvent("PostToolUse", at: 6, tool: "Bash", call: "shell"))
+        XCTAssertEqual(store.sortedSessions.first?.state, .running)
+        XCTAssertNil(store.sortedSessions.first?.attentionReason)
+    }
+
+    func testCodexApprovalCanResolveWithLateToolCompletionAmongParallelBashCalls() throws {
+        let store = SessionStore()
+        store.receive(try codexEvent("PreToolUse", at: 1, tool: "Bash", call: "first"))
+        store.receive(try codexEvent("PreToolUse", at: 2, tool: "Bash", call: "second"))
+        store.receive(try codexEvent("PermissionRequest", at: 3, tool: "Bash"))
+
+        let second = try codexEvent("PostToolUse", at: 8, tool: "Bash", call: "second")
+        store.receive(second)
+        XCTAssertEqual(store.sortedSessions.first?.state, .approvalRequired)
+
+        store.receive(try codexEvent("PostToolUse", at: 7, tool: "Bash", call: "first"))
+        XCTAssertEqual(store.sortedSessions.first?.state, .running)
+        XCTAssertEqual(store.sortedSessions.first?.updatedAt, second.timestamp)
+        XCTAssertEqual(store.sortedSessions.first?.lastEventID, second.id)
+    }
+
+    func testCodexApprovalClearsWhenTheSameTurnResumesModelWorkWithoutAToolResult() throws {
+        let store = SessionStore()
+        let response = try codexEvent("PostModelRequest", at: 9, fields: ["status": "completed"])
+        XCTAssertEqual(response.type, .modelRequestCompleted)
+        XCTAssertNil(response.terminalContext)
+        store.receive(response)
+        XCTAssertTrue(store.sessions.isEmpty)
+
+        store.receive(try codexEvent("PermissionRequest", at: 3, tool: "Bash"))
+        store.receive(try codexEvent("PostModelRequest", at: 4, turn: "other", fields: ["status": "completed"]))
+        store.receive(try codexEvent("PostModelRequest", at: 5, fields: ["status": "completed", "agent_id": "worker"]))
+        XCTAssertEqual(store.sortedSessions.first?.state, .approvalRequired)
+
+        var compaction = payload("PostModelRequest")
+        compaction["status"] = "completed"
+        compaction["turn_id"] = "active-turn"
+        compaction["kind"] = "background_compaction"
+        XCTAssertNil(HookEventMapper(providerID: .codex).event(from: compaction, terminal: nil))
+
+        store.receive(response)
+        XCTAssertEqual(store.sortedSessions.first?.state, .running)
+        XCTAssertNil(store.sortedSessions.first?.codexApproval)
+    }
+
+    func testCodexStopClearsApprovalOnlyForTheFinishedTurn() throws {
+        let store = SessionStore()
+        var alerts: [AgentSessionState] = []
+        store.onStateChange = { alerts.append($0) }
+        let request = try codexEvent("PermissionRequest", at: 1, tool: "Bash")
+        let unrelatedStop = try codexEvent("Stop", at: 3, turn: "old-turn")
+        store.receive(request, now: request.timestamp)
+        store.receive(unrelatedStop, now: unrelatedStop.timestamp)
+        XCTAssertEqual(store.sortedSessions.first?.state, .approvalRequired)
+        XCTAssertEqual(alerts, [.approvalRequired])
+
+        store.receive(try codexEvent("Stop", at: 2), now: unrelatedStop.timestamp)
+        XCTAssertEqual(store.sortedSessions.first?.state, .completed)
+        XCTAssertEqual(store.sortedSessions.first?.attentionReason, .turnCompleted)
+        XCTAssertNil(store.sortedSessions.first?.approvalToolID)
+        XCTAssertEqual(alerts, [.approvalRequired, .completed])
     }
 
     func testTabFocusScriptOnlyAcceptsPlainTTYPaths() {
@@ -135,6 +289,97 @@ final class HookEventMapperTests: XCTestCase {
         XCTAssertEqual(claude.event(from: cleared, terminal: nil)?.shellTaskIDs, [])
     }
 
+    func testFourBackgroundBashLaunchesStayVisibleWithoutRecentOutputOrAStopHook() throws {
+        let store = SessionStore()
+        let start = Date(timeIntervalSince1970: 1_700_000_000)
+        let ids = ["baaaaaaaa", "bbbbbbbbb", "bcccccccc", "bdddddddd"]
+        for (index, id) in ids.enumerated() {
+            var hook = payload("PostToolUse")
+            hook["tool_name"] = "Bash"
+            hook["tool_response"] = ["backgroundTaskId": id, "stdout": "private shell output"]
+            let event = try XCTUnwrap(claude.event(from: hook, terminal: nil, now: start.addingTimeInterval(Double(index))))
+            XCTAssertEqual(event.shellTaskChange, .started(id))
+            let normalized = try JSONEncoder().encode(event)
+            XCTAssertFalse(String(decoding: normalized, as: UTF8.self).contains("private shell output"))
+            store.receive(try JSONDecoder().decode(AgentEvent.self, from: normalized))
+        }
+
+        let session = try XCTUnwrap(store.sortedSessions.first)
+        XCTAssertEqual(session.state, .running)
+        let outputs = ShellOutputFile.visibleOutputs(for: session, now: start.addingTimeInterval(3_600))
+        XCTAssertEqual(outputs.map { $0.deletingPathExtension().lastPathComponent }, ids)
+    }
+
+    func testClaudeRowShowsLiveShellFilesFromItsForkAndKeepsHookReportedShells() throws {
+        let store = SessionStore()
+        let now = Date.now
+        let parent = try XCTUnwrap(claude.event(from: payload("SessionStart"), terminal: nil, now: now - 10))
+        store.receive(parent)
+
+        let forkSessionID = "fork-session"
+        let terminal = TerminalContext(agentProcessID: 123)
+        var hook = payload("PostToolUse")
+        hook["session_id"] = forkSessionID
+        hook["tool_name"] = "Bash"
+        let progress = try XCTUnwrap(claude.event(from: hook, terminal: terminal, now: now - 4))
+        store.receive(progress.backgroundActivity(for: parent.externalSessionID, terminal: nil))
+
+        let root = FileManager.default.temporaryDirectory.appendingPathComponent(UUID().uuidString, isDirectory: true)
+        defer { try? FileManager.default.removeItem(at: root) }
+        func createOutput(_ taskID: String, in sessionID: String, modifiedAt: Date) throws -> URL {
+            let url = try XCTUnwrap(ShellOutputFile.url(sessionID: sessionID, taskID: taskID, workingDirectory: parent.workingDirectory, root: root))
+            try FileManager.default.createDirectory(at: url.deletingLastPathComponent(), withIntermediateDirectories: true)
+            try Data().write(to: url)
+            try FileManager.default.setAttributes([.modificationDate: modifiedAt], ofItemAtPath: url.path)
+            return url
+        }
+        let first = try createOutput("baaaaaaaa", in: forkSessionID, modifiedAt: now - 2)
+        let second = try createOutput("bbbbbbbbb", in: forkSessionID, modifiedAt: now - 1)
+        _ = try createOutput("bcccccccc", in: forkSessionID, modifiedAt: now - 60)
+        _ = try createOutput("bdddddddd", in: "unrelated-session", modifiedAt: now - 1)
+
+        let row = try XCTUnwrap(store.sortedSessions.first)
+        XCTAssertEqual(ShellOutputFile.visibleOutputs(for: row, now: now, root: root), [first, second])
+        XCTAssertEqual(row.state, .idle)
+
+        hook["tool_response"] = ["backgroundTaskId": "baaaaaaaa"]
+        let delayedLaunch = try XCTUnwrap(claude.event(from: hook, terminal: terminal, now: now - 5))
+        store.receive(delayedLaunch.backgroundActivity(for: parent.externalSessionID, terminal: nil))
+        let quietAt = now + SessionStore.runningTimeout + 20
+        store.expireStaleSessions(now: quietAt)
+        let quiet = try XCTUnwrap(store.sortedSessions.first)
+        XCTAssertEqual(ShellOutputFile.visibleOutputs(for: quiet, now: quietAt, root: root), [first])
+
+        hook["hook_event_name"] = "Stop"
+        hook["background_tasks"] = []
+        let stop = try XCTUnwrap(claude.event(from: hook, terminal: terminal, now: now))
+        store.receive(stop.backgroundActivity(for: parent.externalSessionID, terminal: nil))
+        let finished = try XCTUnwrap(store.sortedSessions.first)
+        XCTAssertTrue(ShellOutputFile.visibleOutputs(for: finished, now: now, root: root).isEmpty)
+        XCTAssertEqual(finished.state, .idle)
+    }
+
+    func testOnlySuccessfulClaudeShellToolResultsReportShellChanges() throws {
+        var hook = payload("PostToolUse")
+        hook["tool_name"] = "Bash"
+        hook["tool_response"] = ["backgroundTaskId": "../output"]
+        XCTAssertNil(claude.event(from: hook, terminal: nil)?.shellTaskChange)
+
+        hook["tool_response"] = ["backgroundTaskId": "baaaaaaaa"]
+        XCTAssertNil(HookEventMapper(providerID: .codex).event(from: hook, terminal: nil)?.shellTaskChange)
+        hook["tool_name"] = "Monitor"
+        XCTAssertNil(claude.event(from: hook, terminal: nil)?.shellTaskChange)
+
+        hook["tool_name"] = "TaskStop"
+        hook["tool_input"] = ["task_id": "baaaaaaaa"]
+        hook["tool_response"] = "Failed to stop task"
+        XCTAssertNil(claude.event(from: hook, terminal: nil)?.shellTaskChange)
+        hook["tool_response"] = ["task_id": "baaaaaaaa", "command": "private command"]
+        let stopped = try XCTUnwrap(claude.event(from: hook, terminal: nil))
+        XCTAssertEqual(stopped.shellTaskChange, .stopped("baaaaaaaa"))
+        XCTAssertFalse(String(decoding: try JSONEncoder().encode(stopped), as: UTF8.self).contains("private command"))
+    }
+
     func testShellOutputPathMatchesClaudeTaskDirectory() {
         let url = ShellOutputFile.url(
             sessionID: "03afea34-f4ff-4daa-8a4e-6cd72ddf49c3",
@@ -182,6 +427,47 @@ final class HookEventMapperTests: XCTestCase {
     private func payload(_ hook: String) -> [String: Any] {
         ["session_id": "abc", "cwd": "/Users/me/my project", "hook_event_name": hook]
     }
+
+    private func codexEvent(_ hook: String, at seconds: TimeInterval, tool: String? = nil,
+                            call: String? = nil, turn: String = "active-turn", fields: [String: Any] = [:]) throws -> AgentEvent {
+        var input = payload(hook).merging(fields) { _, value in value }
+        input["turn_id"] = turn
+        input["tool_name"] = tool
+        input["tool_use_id"] = call
+        let terminal = TerminalContext(applicationBundleID: "com.apple.Terminal")
+        return try XCTUnwrap(HookEventMapper(providerID: .codex).event(
+            from: input, terminal: terminal, now: Date(timeIntervalSince1970: 1_700_000_000 + seconds)
+        ))
+    }
+}
+
+@MainActor
+final class ClaudeBackgroundSessionTests: XCTestCase {
+    func testReadsOnlyLiveBackgroundRecordsBeforeAnyToolHooks() throws {
+        let directory = FileManager.default.temporaryDirectory.appendingPathComponent(UUID().uuidString, isDirectory: true)
+        try FileManager.default.createDirectory(at: directory, withIntermediateDirectories: true)
+        defer { try? FileManager.default.removeItem(at: directory) }
+        let sessionID = UUID()
+        func writeRecord(pid: Int32, kind: String) throws {
+            let record: [String: Any] = [
+                "pid": pid, "sessionId": sessionID.uuidString, "cwd": "/tmp/project",
+                "kind": kind, "status": "busy", "startedAt": 1_700_000_000_000,
+                "statusUpdatedAt": 1_700_000_001_000
+            ]
+            try JSONSerialization.data(withJSONObject: record).write(to: directory.appendingPathComponent("\(pid).json"))
+        }
+        try writeRecord(pid: 42, kind: "bg")
+        try writeRecord(pid: 43, kind: "bg")
+        try writeRecord(pid: 44, kind: "interactive")
+
+        let reports = ClaudeBackgroundSessions.read(directory: directory, isRunning: { $0 != 43 },
+                                                    parentSessionID: { _ in "parent" })
+        XCTAssertEqual(reports.map(\.processID), [42])
+        XCTAssertEqual(reports.first?.sessionID, sessionID.uuidString.lowercased())
+        XCTAssertEqual(reports.first?.parentSessionID, "parent")
+        XCTAssertEqual(reports.first?.isWorking, true)
+        XCTAssertEqual(reports.first?.statusUpdatedAt, Date(timeIntervalSince1970: 1_700_000_001))
+    }
 }
 
 @MainActor
@@ -220,8 +506,10 @@ final class HookConfiguratorTests: XCTestCase {
         try write(["hooks": ["Stop": [["hooks": [["type": "command", "command": "say done"]]]]]], to: configurator.configURL)
 
         try configurator.connect()
+        let firstBackup = try Data(contentsOf: configurator.backupURL)
         try configurator.connect()
         XCTAssertEqual(commands(try read(configurator.configURL), event: "Stop").count, 2)
+        XCTAssertEqual(try Data(contentsOf: configurator.backupURL), firstBackup)
 
         try configurator.disconnect()
         let root = try read(configurator.configURL)
@@ -299,6 +587,30 @@ final class HookConfiguratorTests: XCTestCase {
         XCTAssertEqual(try String(contentsOf: configurator.configURL, encoding: .utf8), "{ not json")
     }
 
+    func testMalformedHookTreesAreLeftUntouched() throws {
+        let configurator = makeClaude()
+        for hooks: Any in ["invalid", ["Stop": "invalid"], ["Stop": [["hooks": "invalid"]]]] {
+            try write(["hooks": hooks], to: configurator.configURL)
+            let original = try Data(contentsOf: configurator.configURL)
+            XCTAssertThrowsError(try configurator.connect())
+            XCTAssertThrowsError(try configurator.disconnect())
+            XCTAssertEqual(try Data(contentsOf: configurator.configURL), original)
+        }
+    }
+
+    func testQuotesExecutablePathAndPreservesWrappedCommands() throws {
+        let path = #"/Applications/$test"`/AgentEngine.app/Contents/MacOS/AgentEngine"#
+        let configurator = HookConfigurator.claude(home: home, executablePath: path)
+        let custom = #"env X=1 "/Applications/AgentEngine.app/Contents/MacOS/AgentEngine" hook claude"#
+        try write(["hooks": ["Stop": [["hooks": [["type": "command", "command": custom]]]]]], to: configurator.configURL)
+
+        try configurator.connect()
+        XCTAssertEqual(configurator.command, #""/Applications/\$test\"\`/AgentEngine.app/Contents/MacOS/AgentEngine" hook claude"#)
+        XCTAssertEqual(configurator.status(), .connected)
+        try configurator.disconnect()
+        XCTAssertEqual(commands(try read(configurator.configURL), event: "Stop"), [custom])
+    }
+
     private func makeClaude() -> HookConfigurator {
         .claude(home: home, executablePath: "/Applications/AgentEngine.app/Contents/MacOS/AgentEngine")
     }
@@ -331,9 +643,16 @@ final class EventInboxTests: XCTestCase {
         try inbox.write(later)
         try inbox.write(earlier)
         try Data("garbage".utf8).write(to: directory.appendingPathComponent("broken.json"))
+        let nonEvent = directory.appendingPathComponent("folder.json", isDirectory: true)
+        try FileManager.default.createDirectory(at: nonEvent, withIntermediateDirectories: false)
 
         XCTAssertEqual(inbox.drain().map(\.id), [earlier.id, later.id])
-        XCTAssertTrue(try FileManager.default.contentsOfDirectory(atPath: directory.path).isEmpty)
+        XCTAssertEqual(try FileManager.default.contentsOfDirectory(atPath: directory.path), ["folder.json"])
+        let oversized = try XCTUnwrap(mapper.event(from: [
+            "session_id": String(repeating: "x", count: EventInbox.maxEventSize),
+            "hook_event_name": "Stop",
+        ], terminal: nil))
+        XCTAssertThrowsError(try inbox.write(oversized))
     }
 }
 
@@ -381,6 +700,7 @@ final class SessionExpiryTests: XCTestCase {
         XCTAssertFalse(TerminalDetector.isAgentRunning(processID: 999_999, providerID: .codex))
         XCTAssertFalse(TerminalDetector.isForkedAgent(processID: getpid()))
         XCTAssertFalse(TerminalDetector.isForkedAgent(processID: 999_999))
+        XCTAssertNil(TerminalDetector.foregroundAgent(in: [getpid(), 999_999], providerID: .claude))
     }
 
     func testPersistenceSkipsUnreadableEntries() throws {
@@ -564,6 +884,39 @@ final class UsageTests: XCTestCase {
         XCTAssertNil(windows["do not keep this prompt "])
     }
 
+    func testCodexCatalogSkipsInvalidWindowSizesWithoutLosingValidModels() {
+        let json = """
+        {"models":[
+          {"slug":"large","context_window":10000000000000000000000},
+          {"slug":"negative","context_window":-200},
+          {"slug":"fractional","context_window":2.5},
+          {"slug":"valid","context_window":500000}
+        ]}
+        """
+        XCTAssertEqual(CodexContextWindow.windows(in: Data(json.utf8)),
+                       ["valid": CodexContextWindow.Size(tokens: 500_000, effectivePercent: 100)])
+    }
+
+    func testUsageRejectsInvalidNumericFields() {
+        let codex: [String: Any] = [
+            "session_id": "c1", "hook_event_name": "PostModelRequest", "status": "completed",
+        ]
+        for badValue: Any in [true, -5, 2.75, Double.greatestFiniteMagnitude] {
+            var payload = codex
+            payload["token_usage"] = ["input_tokens": badValue]
+            XCTAssertNil(UsageReport.fromCodexHook(payload))
+        }
+
+        let claude: [String: Any] = [
+            "session_id": "s1", "context_window": ["used_percentage": Double.greatestFiniteMagnitude],
+        ]
+        XCTAssertNil(UsageReport.fromClaudeStatusLine(claude))
+        let saved = SessionUsage(providerID: .claude, sessionID: "s1", contextPercent: Double.greatestFiniteMagnitude,
+                                 fiveHour: .init(usedPercent: 100, resetsAt: Date(timeIntervalSince1970: 1e30)))
+        XCTAssertNil(saved.contextText)
+        XCTAssertNil(saved.fiveHourCountdown())
+    }
+
     func testCodexSessionsUseTheirOwnModelWindow() throws {
         let directory = FileManager.default.temporaryDirectory.appendingPathComponent(UUID().uuidString, isDirectory: true)
         defer { try? FileManager.default.removeItem(at: directory) }
@@ -607,6 +960,30 @@ final class UsageTests: XCTestCase {
         XCTAssertEqual(report.sevenDay?.resetsAt, Date(timeIntervalSince1970: 1795781875))
         XCTAssertNil(report.contextTokens)
         XCTAssertNil(CodexRateLimits.report(fromResponse: ["id": 2, "error": ["message": "not signed in"]]))
+    }
+
+    func testCodexRateLimitsCanUseAnExplicitExecutableAndHandleEarlyExit() async throws {
+        let directory = FileManager.default.temporaryDirectory.appendingPathComponent(UUID().uuidString, isDirectory: true)
+        try FileManager.default.createDirectory(at: directory, withIntermediateDirectories: true)
+        defer { try? FileManager.default.removeItem(at: directory) }
+        let file = directory.appendingPathComponent("custom-codex")
+        try """
+        #!/bin/sh
+        read -r initialize
+        read -r initialized
+        read -r request
+        echo '{"id":2,"result":{"rateLimits":{"primary":{"usedPercent":15,"resetsAt":1800000000}}}}'
+        """.write(to: file, atomically: true, encoding: .utf8)
+        try FileManager.default.setAttributes([.posixPermissions: 0o700], ofItemAtPath: file.path)
+
+        XCTAssertNil(CodexRateLimits.executable(configuredPath: directory.path))
+        let executable = try XCTUnwrap(CodexRateLimits.executable(configuredPath: file.path))
+        let report = await Task.detached(priority: .utility) { CodexRateLimits.read(executable: executable) }.value
+        XCTAssertEqual(report?.fiveHour?.usedPercent, 15)
+        let failed = await Task.detached(priority: .utility) {
+            CodexRateLimits.read(executable: URL(fileURLWithPath: "/usr/bin/false"))
+        }.value
+        XCTAssertNil(failed)
     }
 
     func testUsageStoreKeepsLatestPlanLimitsPerProvider() throws {

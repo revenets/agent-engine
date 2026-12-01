@@ -12,6 +12,7 @@ final class AppServices {
     private var watcher: EventInboxWatcher?
     private var expiryTimer: Timer?
     private var exitCheckTimer: Timer?
+    private var claudeBackgroundRefresh: Task<Void, Never>?
     private var terminationObserver: NSObjectProtocol?
 
     init() {
@@ -46,10 +47,12 @@ final class AppServices {
         }
 
         store.removeExitedSessions(isRunning: TerminalDetector.isAgentRunning, isUserSession: { !TerminalDetector.isForkedAgent(processID: $0) })
-        exitCheckTimer = Timer.scheduledTimer(withTimeInterval: 5, repeats: true) { [store] _ in
+        refreshClaudeBackgroundSessions()
+        exitCheckTimer = Timer.scheduledTimer(withTimeInterval: 5, repeats: true) { [store, weak self] _ in
             MainActor.assumeIsolated {
                 store.removeExitedSessions(isRunning: TerminalDetector.isAgentRunning,
                                            isUserSession: { !TerminalDetector.isForkedAgent(processID: $0) })
+                self?.refreshClaudeBackgroundSessions()
             }
         }
 
@@ -59,6 +62,17 @@ final class AppServices {
                 store.expireStaleSessions()
                 usage.reload()
             }
+        }
+    }
+
+    private func refreshClaudeBackgroundSessions() {
+        guard claudeBackgroundRefresh == nil else { return }
+        claudeBackgroundRefresh = Task { [weak self] in
+            let reports = await Task.detached(priority: .utility) {
+                HookConfigurator.claude().status() == .connected ? ClaudeBackgroundSessions.read() : []
+            }.value
+            self?.store.updateClaudeBackgroundSessions(reports)
+            self?.claudeBackgroundRefresh = nil
         }
     }
 }

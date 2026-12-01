@@ -49,7 +49,7 @@ struct SessionWidgetView: View {
                 content(now: context.date)
             }
         } else {
-            // A running shell keeps writing its output file. The check picks that up between hooks.
+            // Recent output files can reveal shell launches between hooks.
             TimelineView(.periodic(from: .now, by: 5)) { context in
                 content(now: context.date)
             }
@@ -357,6 +357,7 @@ private struct GroupedSessionRow: View {
     @State private var isHovered = false
 
     var body: some View {
+        let shellOutputs = ShellOutputFile.visibleOutputs(for: session, now: now)
         HStack(spacing: 6 * scale) {
             Button(action: action) {
                 HStack(spacing: 6 * scale) {
@@ -364,7 +365,7 @@ private struct GroupedSessionRow: View {
                         .font(.system(size: 12 * scale, weight: .semibold))
                         .lineLimit(1)
                         .layoutPriority(1)
-                    Text(session.state.displayName)
+                    Text(statusLabel)
                         .font(.system(size: 11 * scale))
                         .foregroundStyle(.secondary)
                         .lineLimit(1)
@@ -381,12 +382,12 @@ private struct GroupedSessionRow: View {
             .buttonStyle(.plain)
             .frame(maxWidth: .infinity, alignment: .leading)
             .layoutPriority(0)
-            .accessibilityLabel(accessibilityLabel)
-            .accessibilityHint("Opens the terminal running this agent")
+            .accessibilityLabel(accessibilityLabel(shellCount: shellOutputs.count))
+            .accessibilityHint(session.isClaudeBackground == true ? "Opens the project folder" : "Opens the terminal running this agent")
 
-            if !shellTaskIDs.isEmpty {
-                ShellTaskButton(count: shellTaskIDs.count) {
-                    ShellOutputOpener.open(session, taskIDs: shellTaskIDs)
+            if !shellOutputs.isEmpty {
+                ShellTaskButton(count: shellOutputs.count) {
+                    ShellOutputOpener.open(shellOutputs)
                 }
                 .layoutPriority(2)
             }
@@ -404,7 +405,7 @@ private struct GroupedSessionRow: View {
                 .accessibilityHidden(true)
             }
 
-            if isHovered, !isCompact {
+            if isHovered, !isCompact, session.isClaudeBackground != true {
                 if let onMarkHandled, session.state != .idle {
                     RowActionButton(systemImage: "checkmark.circle", help: "Mark handled", action: onMarkHandled)
                 }
@@ -437,19 +438,15 @@ private struct GroupedSessionRow: View {
         session.needsAction || session.state == .completed
     }
 
-    /// Hook-reported shells, plus a shell output file that is still being written.
-    private var shellTaskIDs: [String] {
-        guard session.id.providerID == .claude else { return [] }
-        let live = ShellOutputFile.recentTaskIDs(
-            sessionID: session.id.externalSessionID,
-            workingDirectory: session.workingDirectory,
-            now: now
-        )
-        return Array(session.shellTaskIDs.union(live)).sorted()
+    private var statusLabel: String {
+        if session.displayState == .running, session.state != .running || session.isClaudeBackground == true {
+            return "Working in background"
+        }
+        return session.displayState.displayName
     }
 
-    private var accessibilityLabel: String {
-        var parts = [session.projectName, session.id.providerID.displayName, session.state.displayName]
+    private func accessibilityLabel(shellCount: Int) -> String {
+        var parts = [session.projectName, session.id.providerID.displayName, statusLabel]
         if let contextPercent {
             parts.append(ContextRing.tip(for: contextPercent))
         } else if let contextText {
@@ -458,8 +455,8 @@ private struct GroupedSessionRow: View {
         if session.backgroundTaskCount > 0 {
             parts.append(BackgroundTaskBadge.tip(count: session.backgroundTaskCount))
         }
-        if !shellTaskIDs.isEmpty {
-            parts.append(ShellTaskButton.tip(count: shellTaskIDs.count))
+        if shellCount > 0 {
+            parts.append(ShellTaskButton.tip(count: shellCount))
         }
         return parts.joined(separator: ", ")
     }

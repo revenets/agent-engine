@@ -11,6 +11,7 @@ nonisolated enum AppPaths {
 /// is running; the app drains it at launch and whenever the directory changes.
 struct EventInbox {
     static let maxEventSize = 64 * 1024
+    enum WriteError: Error { case eventTooLarge }
 
     let directory: URL
 
@@ -26,24 +27,26 @@ struct EventInbox {
     func write(_ event: AgentEvent) throws {
         try prepare()
         let data = try JSONEncoder().encode(event)
+        guard data.count <= Self.maxEventSize else { throw WriteError.eventTooLarge }
         // File names sort chronologically, so draining replays events in order.
         let name = String(format: "%.6f", event.timestamp.timeIntervalSince1970) + "-" + event.id.uuidString
-        let temporary = directory.appendingPathComponent(".\(name).tmp")
-        try data.write(to: temporary)
-        try FileManager.default.moveItem(at: temporary, to: directory.appendingPathComponent("\(name).json"))
+        try data.write(to: directory.appendingPathComponent("\(name).json"), options: .atomic)
     }
 
     func drain() -> [AgentEvent] {
+        let keys: Set<URLResourceKey> = [.fileSizeKey, .isRegularFileKey]
         let files = (try? FileManager.default.contentsOfDirectory(
-            at: directory, includingPropertiesForKeys: [.fileSizeKey], options: [.skipsHiddenFiles])) ?? []
+            at: directory, includingPropertiesForKeys: Array(keys), options: [.skipsHiddenFiles])) ?? []
         return files
             .filter { $0.pathExtension == "json" }
             .sorted { $0.lastPathComponent < $1.lastPathComponent }
             .compactMap { url in
+                guard let attributes = try? url.resourceValues(forKeys: keys),
+                      attributes.isRegularFile == true else { return nil }
                 defer { try? FileManager.default.removeItem(at: url) }
-                guard let size = try? url.resourceValues(forKeys: [.fileSizeKey]).fileSize,
+                guard let size = attributes.fileSize,
                       size <= Self.maxEventSize,
-                      let data = try? Data(contentsOf: url)
+                      let data = try? Data(contentsOf: url), data.count <= Self.maxEventSize
                 else { return nil }
                 return try? JSONDecoder().decode(AgentEvent.self, from: data)
             }

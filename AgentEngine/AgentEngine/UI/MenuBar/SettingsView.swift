@@ -5,6 +5,7 @@
 //  Created by Dmitrij Revenets on 07.09.2026.
 //
 
+import AppKit
 import Foundation
 import ServiceManagement
 import SwiftUI
@@ -14,8 +15,10 @@ struct SettingsView: View {
     @AppStorage(AlertSoundPlayer.enabledKey) private var soundsEnabled = true
     @AppStorage(SessionWidgetController.collapsesAutomaticallyKey) private var collapsesAutomatically = false
     @AppStorage(AppLanguage.storageKey) private var languageCode = AppLanguage.system.rawValue
+    @AppStorage(CodexRateLimits.executablePathKey) private var codexExecutablePath = ""
     @State private var launchAtLogin = SMAppService.mainApp.status == .enabled
     @State private var launchAtLoginError: String?
+    @State private var invalidCodexExecutable = false
     
     private var isInstalled: Bool {
         Bundle.main.bundlePath.hasPrefix("/Applications/")
@@ -55,6 +58,21 @@ struct SettingsView: View {
                 IntegrationRow(title: "Claude Code", configurator: .claude(), language: language)
                 IntegrationRow(title: "Codex CLI", configurator: .codex(), language: language,
                                note: language.string("After connecting, run /hooks in Codex once and trust the Agent Engine hooks."))
+                LabeledContent {
+                    if !codexExecutablePath.isEmpty {
+                        Button(language.string("Reset")) { codexExecutablePath = "" }
+                    }
+                    Button(language.string("Choose…"), action: chooseCodexExecutable)
+                } label: {
+                    Text(verbatim: language.string("Codex executable for plan limits"))
+                    if !codexExecutablePath.isEmpty {
+                        Text(verbatim: codexExecutablePath)
+                            .font(.caption)
+                            .lineLimit(1)
+                            .truncationMode(.middle)
+                            .help(codexExecutablePath)
+                    }
+                }
             } header: {
                 Text(verbatim: language.string("Agents"))
             } footer: {
@@ -81,6 +99,20 @@ struct SettingsView: View {
         .frame(width: 480)
         .fixedSize(horizontal: false, vertical: true)
         .background(SettingsSpaceAnchor())
+        .alert(language.string("Choose an executable Codex file."), isPresented: $invalidCodexExecutable) {}
+    }
+
+    private func chooseCodexExecutable() {
+        let panel = NSOpenPanel()
+        panel.canChooseDirectories = false
+        panel.resolvesAliases = true
+        panel.showsHiddenFiles = true
+        guard panel.runModal() == .OK, let path = panel.url?.path else { return }
+        guard CodexRateLimits.executableFile(at: path) != nil else {
+            invalidCodexExecutable = true
+            return
+        }
+        codexExecutablePath = path
     }
 
     private var languageSelection: Binding<String> {

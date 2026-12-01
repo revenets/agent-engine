@@ -43,6 +43,59 @@ final class AgentEngineTests: XCTestCase {
         XCTAssertEqual(store.sessions[done.sessionKey]?.state, .running)
     }
 
+    func testForkLifecyclePreservesParentStatusAndForegroundEventOrdering() {
+        let store = SessionStore()
+        let start = Date.now
+        let request = makeEvent(type: .attentionRequired, providerID: .claude, timestamp: start)
+        store.receive(request, now: start)
+        store.acknowledge(request.sessionKey)
+        var alerts: [AgentSessionState] = []
+        store.onStateChange = { alerts.append($0) }
+
+        for (offset, type) in [AgentEventType.turnCompleted, .failed, .sessionEnded].enumerated() {
+            let fork = makeEvent(type: type, providerID: .claude, timestamp: start.addingTimeInterval(Double(offset + 2)),
+                                 terminal: TerminalContext(agentProcessID: 4))
+            store.receive(fork.backgroundActivity(for: request.externalSessionID, terminal: nil), now: fork.timestamp)
+        }
+        XCTAssertEqual(store.sessions[request.sessionKey]?.state, .waiting)
+        XCTAssertEqual(store.sessions[request.sessionKey]?.isAcknowledged, true)
+        XCTAssertEqual(store.sessions[request.sessionKey]?.updatedAt, start)
+        XCTAssertEqual(store.sessions[request.sessionKey]?.backgroundActivityAt, start.addingTimeInterval(4))
+        XCTAssertTrue(alerts.isEmpty)
+
+        let end = makeEvent(type: .sessionEnded, providerID: .claude, timestamp: start.addingTimeInterval(1))
+        store.receive(end, now: end.timestamp)
+        store.receive(makeEvent(type: .backgroundActivity, providerID: .claude, timestamp: start.addingTimeInterval(5)))
+        XCTAssertNil(store.sessions[request.sessionKey])
+    }
+
+    func testIdleClaudeRowCountsBusyForksWithoutChangingTheForegroundState() {
+        let store = SessionStore()
+        let start = Date.now
+        let parent = makeEvent(type: .sessionStarted, providerID: .claude, timestamp: start)
+        store.receive(parent)
+        func report(_ type: AgentEventType, from pid: Int32, at seconds: TimeInterval) {
+            let fork = makeEvent(type: type, providerID: .claude, externalSessionID: "fork-\(pid)",
+                                 timestamp: start + seconds, terminal: TerminalContext(agentProcessID: pid))
+            store.receive(fork.backgroundActivity(for: parent.externalSessionID, terminal: nil))
+        }
+
+        report(.toolStarted, from: 3, at: 3)
+        report(.progress, from: 2, at: 2)
+        XCTAssertEqual(store.sessions[parent.sessionKey]?.backgroundTaskCount, 2)
+        XCTAssertEqual(store.sessions[parent.sessionKey]?.state, .idle)
+
+        report(.turnCompleted, from: 2, at: 4)
+        report(.progress, from: 2, at: 3)
+        XCTAssertEqual(store.sessions[parent.sessionKey]?.backgroundTaskCount, 1)
+        XCTAssertEqual(store.sessions[parent.sessionKey]?.backgroundActivityAt, start + 4)
+
+        store.removeExitedSessions(isRunning: { _, _ in false })
+        XCTAssertEqual(store.sessions[parent.sessionKey]?.backgroundTaskCount, 0)
+        XCTAssertEqual(store.sessions[parent.sessionKey]?.state, .idle)
+        XCTAssertEqual(store.sessions[parent.sessionKey]?.updatedAt, start)
+    }
+
     func testApprovalHasPriorityOverRunning() {
         let sessions = [
             makeSession(state: .running),
@@ -53,6 +106,50 @@ final class AgentEngineTests: XCTestCase {
             StateAggregator().globalState(for: sessions),
             .approvalRequired
         )
+    }
+
+    func testClaudeBackgroundWorkFromAnotherConversationGetsItsOwnRow() throws {
+        let store = SessionStore()
+        let start = Date.now
+        let foreground = makeEvent(type: .sessionStarted, providerID: .claude, externalSessionID: "foreground",
+                                   timestamp: start)
+        store.receive(foreground)
+        let job = ClaudeBackgroundSessions.Report(processID: 42, sessionID: "background", parentSessionID: "old-session",
+                                                 workingDirectory: "/tmp/test-project", createdAt: start - 60,
+                                                 statusUpdatedAt: start + 1, isWorking: true)
+        store.updateClaudeBackgroundSessions([job])
+
+        let background = try XCTUnwrap(store.sortedSessions.first { $0.id.externalSessionID == job.sessionID })
+        XCTAssertEqual(background.state, .running)
+        XCTAssertEqual(background.isClaudeBackground, true)
+        XCTAssertEqual(store.sessions[foreground.sessionKey]?.state, .idle)
+        XCTAssertEqual(store.globalState, .running)
+
+        store.updateClaudeBackgroundSessions([])
+        XCTAssertEqual(store.sortedSessions.map(\.id), [foreground.sessionKey])
+        XCTAssertEqual(store.globalState, .idle)
+    }
+
+    func testClaudeBackgroundWorkUsesItsParentRowWhenTheConversationMatches() throws {
+        let store = SessionStore()
+        let start = Date.now
+        let foreground = makeEvent(type: .sessionStarted, providerID: .claude, timestamp: start)
+        store.receive(foreground)
+        let job = ClaudeBackgroundSessions.Report(processID: 42, sessionID: "background",
+                                                 parentSessionID: foreground.externalSessionID,
+                                                 workingDirectory: "/tmp/test-project", createdAt: start,
+                                                 statusUpdatedAt: start + 1, isWorking: true)
+        store.updateClaudeBackgroundSessions([job])
+
+        let row = try XCTUnwrap(store.sortedSessions.first)
+        XCTAssertEqual(store.sortedSessions.count, 1)
+        XCTAssertEqual(row.displayState, .running)
+        XCTAssertEqual(row.backgroundTaskCount, 1)
+        XCTAssertEqual(store.sessions[foreground.sessionKey]?.state, .idle)
+
+        store.receive(makeEvent(type: .attentionRequired, providerID: .claude, timestamp: start + 2))
+        XCTAssertEqual(store.sortedSessions.first?.displayState, .waiting)
+        XCTAssertEqual(store.globalState, .waiting)
     }
 
     func testReducerCreatesNewSessionFromEvent() {
@@ -76,6 +173,16 @@ final class AgentEngineTests: XCTestCase {
 
         XCTAssertEqual(result.projectName, "Test Project")
         XCTAssertEqual(result.workingDirectory, "/tmp/test-project")
+    }
+
+    func testReducerKeepsTheTerminalWhenAnEventHasNone() {
+        var session = makeSession(state: .idle)
+        let terminal = TerminalContext(applicationBundleID: "com.apple.Terminal", tty: "/dev/ttys000", agentProcessID: 9)
+        session.terminalContext = terminal
+
+        let result = StateReducer().reduce(session, event: makeEvent(type: .progress))
+
+        XCTAssertEqual(result.terminalContext, terminal)
     }
 
     func testWorkStartedAndProgressClearWaitingMetadata() {
@@ -180,16 +287,47 @@ final class AgentEngineTests: XCTestCase {
 
     func testShellsStayListedAfterTheTurnAndClearOnTheNextStop() {
         let reducer = StateReducer()
-        let finished = reducer.reduce(makeSession(state: .running),
-                                      event: makeEvent(type: .turnCompleted, shellTaskIDs: ["bdykqkf43"]))
+        let finished = reducer.reduce(makeSession(state: .running, providerID: .claude),
+                                      event: makeEvent(type: .turnCompleted, providerID: .claude, shellTaskIDs: ["bdykqkf43"]))
         XCTAssertEqual(finished.state, .completed)
         XCTAssertEqual(finished.shellTaskIDs, ["bdykqkf43"])
 
-        let stillThere = reducer.reduce(finished, event: makeEvent(type: .workStarted))
+        let stillThere = reducer.reduce(finished, event: makeEvent(type: .workStarted, providerID: .claude))
         XCTAssertEqual(stillThere.shellTaskIDs, ["bdykqkf43"])
 
-        let cleared = reducer.reduce(stillThere, event: makeEvent(type: .turnCompleted, shellTaskIDs: []))
+        let cleared = reducer.reduce(stillThere, event: makeEvent(type: .turnCompleted, providerID: .claude, shellTaskIDs: []))
         XCTAssertEqual(cleared.shellTaskIDs, [])
+    }
+
+    func testLateShellHooksReconcileWithoutRewindingTheForegroundState() throws {
+        let store = SessionStore()
+        let start = Date(timeIntervalSince1970: 1_700_000_000)
+        func event(_ type: AgentEventType, at seconds: TimeInterval, ids: [String]? = nil,
+                   change: ShellTaskChange? = nil) -> AgentEvent {
+            makeEvent(type: type, providerID: .claude, timestamp: start.addingTimeInterval(seconds),
+                      shellTaskIDs: ids, shellTaskChange: change)
+        }
+
+        let started = event(.sessionStarted, at: 0)
+        let key = started.sessionKey
+        store.receive(started)
+        store.receive(event(.progress, at: 30))
+        store.receive(event(.progress, at: 10, change: .started("baaaaaaaa")))
+        store.receive(event(.progress, at: 20, change: .started("bbbbbbbbb")))
+        XCTAssertEqual(store.sessions[key]?.shellTaskIDs, ["baaaaaaaa", "bbbbbbbbb"])
+
+        store.receive(event(.turnCompleted, at: 15, ids: []))
+        store.receive(event(.turnCompleted, at: 14, ids: ["baaaaaaaa"]))
+        XCTAssertEqual(store.sessions[key]?.shellTaskIDs, ["bbbbbbbbb"])
+        XCTAssertEqual(store.sessions[key]?.state, .running)
+        XCTAssertEqual(store.sessions[key]?.updatedAt, start.addingTimeInterval(30))
+
+        store.receive(event(.progress, at: 25, change: .stopped("bbbbbbbbb")))
+        store.receive(event(.progress, at: 20, change: .started("bbbbbbbbb")))
+        store.receive(event(.turnCompleted, at: 24, ids: ["bbbbbbbbb"]))
+        let session = try XCTUnwrap(store.sessions[key])
+        XCTAssertTrue(session.shellTaskIDs.isEmpty)
+        XCTAssertEqual(session.state, .running)
     }
 
     func testSubagentProgressOnlyClearsApproval() {
@@ -216,9 +354,11 @@ final class AgentEngineTests: XCTestCase {
         object.removeValue(forKey: "backgroundAgentIDs")
         object.removeValue(forKey: "mainTurnFinished")
         object.removeValue(forKey: "shellTaskIDs")
+        object.removeValue(forKey: "shellTaskTracking")
         let decoded = try JSONDecoder().decode(AgentSession.self, from: JSONSerialization.data(withJSONObject: object))
         XCTAssertEqual(decoded.backgroundAgentIDs, [])
         XCTAssertEqual(decoded.shellTaskIDs, [])
+        XCTAssertNil(decoded.shellTaskTracking)
         XCTAssertFalse(decoded.mainTurnFinished)
         XCTAssertEqual(decoded.state, .running)
     }
@@ -467,7 +607,9 @@ private extension AgentEngineTests {
         timestamp: Date = Date(timeIntervalSince1970: 1_700_000_100),
         id: UUID = UUID(),
         agentID: String? = nil,
-        shellTaskIDs: [String]? = nil
+        shellTaskIDs: [String]? = nil,
+        shellTaskChange: ShellTaskChange? = nil,
+        terminal: TerminalContext? = nil
     ) -> AgentEvent {
         AgentEvent(
             schemaVersion: 1,
@@ -478,10 +620,11 @@ private extension AgentEngineTests {
             externalSessionID: externalSessionID,
             projectName: "Test Project",
             workingDirectory: "/tmp/test-project",
-            terminalContext: nil,
+            terminalContext: terminal,
             timestamp: timestamp,
             agentID: agentID,
-            shellTaskIDs: shellTaskIDs
+            shellTaskIDs: shellTaskIDs,
+            shellTaskChange: shellTaskChange
         )
     }
 }

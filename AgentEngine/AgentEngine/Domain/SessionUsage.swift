@@ -24,7 +24,7 @@ nonisolated struct SessionUsage: Codable, Equatable, Sendable {
     var key: SessionKey { SessionKey(providerID: providerID, externalSessionID: sessionID) }
 
     var contextText: String? {
-        if let contextPercent { return "\(Int(contextPercent.rounded()))% context" }
+        if let contextPercent, let percent = Self.roundedPercentage(contextPercent) { return "\(percent)% context" }
         if let contextTokens { return "\(Self.compact(contextTokens)) context" }
         return nil
     }
@@ -50,19 +50,24 @@ nonisolated struct SessionUsage: Codable, Equatable, Sendable {
 
     var showsFiveHourCountdown: Bool { fiveHourCountdown() != nil }
 
-    private static func countdown(until date: Date, now: Date) -> String {
-        let remaining = max(0, Int(date.timeIntervalSince(now)))
+    private static func countdown(until date: Date, now: Date) -> String? {
+        guard let remaining = Int(exactly: date.timeIntervalSince(now).rounded(.down)) else { return nil }
         let hours = remaining / 3600
         let minutes = remaining % 3600 / 60
         let seconds = remaining % 60
         return hours > 0
-            ? String(format: "%d:%02d:%02d", hours, minutes, seconds)
+            ? String(format: "%lld:%02d:%02d", hours, minutes, seconds)
             : String(format: "%d:%02d", minutes, seconds)
     }
 
     private static func text(_ label: String, _ window: Window?, now: Date) -> String? {
-        guard let window, window.resetsAt > now else { return nil }
-        return "\(label) \(Int(window.usedPercent.rounded()))%"
+        guard let window, window.resetsAt > now, let percent = roundedPercentage(window.usedPercent) else { return nil }
+        return "\(label) \(percent)%"
+    }
+
+    static func roundedPercentage(_ value: Double) -> Int? {
+        guard value >= 0 else { return nil }
+        return Int(exactly: value.rounded())
     }
 
     private static func compact(_ tokens: Int) -> String {

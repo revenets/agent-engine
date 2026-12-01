@@ -12,14 +12,33 @@ struct SessionFocusService {
         "com.mitchellh.ghostty",
     ]
 
+    /// A stored context with no supported application is a background pty. Prefer the interactive terminal when one can be found.
+    static func focusContext(stored: TerminalContext?, resolved: TerminalContext?) -> TerminalContext? {
+        if let bundle = stored?.applicationBundleID, supportedApplications.contains(bundle) {
+            return stored
+        }
+        if let bundle = resolved?.applicationBundleID, supportedApplications.contains(bundle) {
+            return resolved
+        }
+        return stored
+    }
+
     func focus(_ session: AgentSession) {
-        if let editor = EditorBridge.Editor.forBundleID(session.terminalContext?.applicationBundleID),
-           EditorBridge.focus(session, in: editor) {
+        if session.isClaudeBackground == true {
+            if let directory = session.workingDirectory {
+                NSWorkspace.shared.open(URL(fileURLWithPath: directory, isDirectory: true))
+            }
             return
         }
-        if let bundleID = session.terminalContext?.applicationBundleID,
+        var located = session
+        located.terminalContext = Self.focusContext(stored: session.terminalContext, resolved: interactiveTerminal(of: session))
+        if let editor = EditorBridge.Editor.forBundleID(located.terminalContext?.applicationBundleID),
+           EditorBridge.focus(located, in: editor) {
+            return
+        }
+        if let bundleID = located.terminalContext?.applicationBundleID,
            Self.supportedApplications.contains(bundleID) {
-            if let tty = session.terminalContext?.tty,
+            if let tty = located.terminalContext?.tty,
                TerminalTabFocus.supportedApplications.contains(bundleID),
                !NSRunningApplication.runningApplications(withBundleIdentifier: bundleID).isEmpty {
                 // Terminal ignores window reordering while it's in the background, so bring it forward first.
@@ -35,6 +54,16 @@ struct SessionFocusService {
         if let directory = session.workingDirectory {
             NSWorkspace.shared.open(URL(fileURLWithPath: directory, isDirectory: true))
         }
+    }
+
+    /// The stored context belongs to a background copy. The interactive agent is in its process list, or still in this project.
+    private func interactiveTerminal(of session: AgentSession) -> TerminalContext? {
+        if let bundle = session.terminalContext?.applicationBundleID, Self.supportedApplications.contains(bundle) {
+            return nil
+        }
+        return TerminalDetector.foregroundContext(in: session.terminalContext?.processIDs ?? [],
+                                                  providerID: session.id.providerID,
+                                                  workingDirectory: session.workingDirectory)
     }
 
     private func waitUntilFrontmost(bundleID: String, timeout: Duration = .seconds(1)) async {

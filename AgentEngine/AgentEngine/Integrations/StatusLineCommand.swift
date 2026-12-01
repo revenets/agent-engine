@@ -7,13 +7,15 @@ enum StatusLineCommand {
 
     static func run(arguments: [String]) -> Int32 {
         guard arguments.first == ProviderID.claude.rawValue else { return 0 }
-        let data = FileHandle.standardInput.readDataToEndOfFile()
-        guard data.count <= maxPayloadSize,
-              let payload = (try? JSONSerialization.jsonObject(with: data)) as? [String: Any],
-              let usage = UsageReport.fromClaudeStatusLine(payload)
+        guard let payload = HookCommand.readPayload(maxBytes: maxPayloadSize),
+              var usage = UsageReport.fromClaudeStatusLine(payload)
         else {
             print("")
             return 0
+        }
+        let terminal = TerminalDetector.current(providerID: .claude, workingDirectory: payload["cwd"] as? String)
+        if let pid = terminal.agentProcessID, let parent = TerminalDetector.resumedSessionID(processID: pid) {
+            usage.sessionID = parent
         }
         try? UsageDirectory().write(usage)
         print(summary(of: usage))

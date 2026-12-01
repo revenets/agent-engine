@@ -83,7 +83,7 @@ struct MenuContentView: View {
     
     private func summary(of sessions: [AgentSession]) -> String {
         let needAction = sessions.filter(\.needsAction).count
-        let working = sessions.filter { $0.state == .running }.count
+        let working = sessions.filter { $0.displayState == .running }.count
         let done = sessions.filter { $0.state == .completed }.count
         var parts: [String] = []
         if needAction > 0 { parts.append("\(needAction) need\(needAction == 1 ? "s" : "") you") }

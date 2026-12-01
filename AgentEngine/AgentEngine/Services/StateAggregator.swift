@@ -8,7 +8,7 @@
 struct StateAggregator {
     func globalState<S: Sequence>(for sessions: S) -> AgentSessionState
     where S.Element == AgentSession {
-        sessions.map(\.state).max(by: { priority($0) < priority($1) }) ?? .idle
+        sessions.map(\.displayState).max(by: { priority($0) < priority($1) }) ?? .idle
     }
     
     private func priority(_ state: AgentSessionState) -> Int {

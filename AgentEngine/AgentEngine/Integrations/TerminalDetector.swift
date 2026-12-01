@@ -9,9 +9,12 @@ nonisolated enum TerminalDetector {
                         workingDirectory: String? = nil,
                         environment: [String: String] = ProcessInfo.processInfo.environment) -> TerminalContext {
         let ancestry = processAncestry(startingAt: getppid())
-        let name = providerID.flatMap(agentName(for:))
-        if ancestry.tty == nil, let workingDirectory,
-           let client = interactiveClient(named: name, workingDirectory: workingDirectory) {
+        let ancestor = providerID.flatMap { provider in
+            ancestry.processIDs.first { isAgentRunning(processID: $0, providerID: provider) }
+        }
+        if ancestry.tty == nil, let workingDirectory, let providerID,
+           !(providerID == .claude && ancestor.map({ isForkedAgent(processID: $0) }) == true),
+           let client = interactiveClient(providerID: providerID, workingDirectory: workingDirectory) {
             let clientAncestry = processAncestry(startingAt: client)
             return TerminalContext(applicationBundleID: bundleID(from: processEnvironment(of: client)),
                                    tty: clientAncestry.tty,
@@ -21,21 +24,66 @@ nonisolated enum TerminalDetector {
         return TerminalContext(applicationBundleID: bundleID(from: environment),
                                tty: ancestry.tty,
                                processIDs: ancestry.processIDs,
-                               agentProcessID: name.flatMap { name in
-                                   ancestry.processIDs.first { processInfo($0).map(commandName) == name }
-                               })
+                               agentProcessID: ancestor)
     }
 
     /// True while `processID` is still the provider's agent; checking the name guards against PID reuse.
+    /// `claude` is a symlink to a versioned binary, so the kernel's short name is the version (`2.1.333`)
+    /// and the executed path is what still ends in `claude`.
     static func isAgentRunning(processID: Int32, providerID: ProviderID) -> Bool {
         guard let name = agentName(for: providerID), let info = processInfo(processID) else { return false }
-        return commandName(info) == name
+        let comm = commandName(info)
+        if comm == name { return true }
+        guard providerID == .claude, comm.contains("."), comm.contains(where: \.isNumber) else { return false }
+        return executableIsNamed(name, processID: processID)
     }
 
     /// Claude's `--fork-session` process is a background copy of a conversation, not another agent the user started.
     /// The argument list is only checked for that flag and is never stored.
     static func isForkedAgent(processID: Int32) -> Bool {
         arguments(of: processID).contains("--fork-session")
+    }
+
+    /// The conversation a `--fork-session` process was split from, read from its `--resume` argument.
+    /// Only the session id is returned. The path and the rest of the arguments are never stored.
+    static func resumedSessionID(processID: Int32) -> String? {
+        let args = arguments(of: processID)
+        guard args.contains("--fork-session"),
+              let flag = args.firstIndex(of: "--resume"),
+              args.index(after: flag) < args.endIndex
+        else { return nil }
+        return sessionID(inResumeArgument: args[args.index(after: flag)])
+    }
+
+    /// The interactive agent behind a forked copy: the nearest ancestor that is the agent, has a terminal, and is not itself a fork.
+    /// A `claude daemon` ancestor shares the name and the environment, but it has no tab to open.
+    static func foregroundAgent(in processIDs: [Int32], providerID: ProviderID) -> Int32? {
+        processIDs.first { pid in
+            guard isAgentRunning(processID: pid, providerID: providerID),
+                  !isForkedAgent(processID: pid),
+                  let info = processInfo(pid), ttyName(info) != nil
+            else { return false }
+            return true
+        }
+    }
+
+    /// The terminal the user is actually running the agent in. A fork's own context is a background pty,
+    /// so it is never returned. Only the application, tty, and process ids are kept.
+    static func foregroundContext(in processIDs: [Int32], providerID: ProviderID, workingDirectory: String?) -> TerminalContext? {
+        if let pid = foregroundAgent(in: processIDs, providerID: providerID) {
+            return context(ofAgent: pid)
+        }
+        guard let workingDirectory else { return nil }
+        let interactive = interactiveAgents(providerID: providerID, workingDirectory: workingDirectory)
+            .filter { !isForkedAgent(processID: $0) }
+        guard interactive.count == 1, let pid = interactive.first else { return nil }
+        return context(ofAgent: pid)
+    }
+
+    /// A resume argument is a session id or a path whose file name is one. Anything else is ignored.
+    static func sessionID(inResumeArgument token: String) -> String? {
+        let name = URL(fileURLWithPath: token).deletingPathExtension().lastPathComponent
+        return UUID(uuidString: name)?.uuidString.lowercased()
     }
 
     /// `__CFBundleIdentifier` is inherited from the app that launched the shell and is more reliable
@@ -75,26 +123,50 @@ nonisolated enum TerminalDetector {
         return (tty, processIDs)
     }
 
-    private static func interactiveClient(named name: String?, workingDirectory: String) -> pid_t? {
-        guard let name else { return nil }
+    private static func context(ofAgent pid: pid_t) -> TerminalContext {
+        let ancestry = processAncestry(startingAt: pid)
+        return TerminalContext(applicationBundleID: bundleID(from: processEnvironment(of: pid)),
+                               tty: ancestry.tty,
+                               processIDs: ancestry.processIDs,
+                               agentProcessID: pid)
+    }
+
+    private static func interactiveClient(providerID: ProviderID, workingDirectory: String) -> pid_t? {
+        // With several clients in one directory the session can't be told apart; prefer the newest.
+        interactiveAgents(providerID: providerID, workingDirectory: workingDirectory)
+            .max { startTime(of: $0) < startTime(of: $1) }
+    }
+
+    private static func interactiveAgents(providerID: ProviderID, workingDirectory: String) -> [pid_t] {
         let target = URL(fileURLWithPath: workingDirectory).resolvingSymlinksInPath().path
         let uid = getuid()
 
         let count = proc_listallpids(nil, 0)
-        guard count > 0 else { return nil }
+        guard count > 0 else { return [] }
         var pids = [pid_t](repeating: 0, count: Int(count) + 64)
         let filled = proc_listallpids(&pids, Int32(pids.count * MemoryLayout<pid_t>.stride))
-        guard filled > 0 else { return nil }
+        guard filled > 0 else { return [] }
 
-        let candidates = pids.prefix(Int(filled)).filter { pid in
+        return pids.prefix(Int(filled)).filter { pid in
             guard pid > 1, let info = processInfo(pid), info.kp_eproc.e_ucred.cr_uid == uid,
-                  ttyName(info) != nil, commandName(info) == name,
+                  ttyName(info) != nil, isAgentRunning(processID: pid, providerID: providerID),
                   let cwd = currentDirectory(of: pid)
             else { return false }
             return URL(fileURLWithPath: cwd).resolvingSymlinksInPath().path == target
         }
-        // With several clients in one directory the session can't be told apart; prefer the newest.
-        return candidates.max { startTime(of: $0) < startTime(of: $1) }
+    }
+
+    /// The executed path's file name. Used when the kernel's short name is the versioned target of a symlink.
+    /// The path itself is never kept.
+    private static func executableIsNamed(_ name: String, processID: Int32) -> Bool {
+        var mib: [Int32] = [CTL_KERN, KERN_PROCARGS2, processID]
+        var size = 0
+        guard sysctl(&mib, 3, nil, &size, nil, 0) == 0, size > MemoryLayout<Int32>.size else { return false }
+        var buffer = [UInt8](repeating: 0, count: size)
+        guard sysctl(&mib, 3, &buffer, &size, nil, 0) == 0 else { return false }
+        let bytes = buffer[MemoryLayout<Int32>.size..<size]
+        guard let end = bytes.firstIndex(of: 0), end > bytes.startIndex else { return false }
+        return URL(fileURLWithPath: String(decoding: bytes[..<end], as: UTF8.self)).lastPathComponent == name
     }
 
     // MARK: - libproc / sysctl helpers
@@ -107,7 +179,7 @@ nonisolated enum TerminalDetector {
         return info
     }
 
-    /// The kernel's short process name (`claude` even when the binary is a versioned file behind a symlink).
+    /// The kernel's short process name. For a symlink this is the target, so `claude` can show up as its version.
     private static func commandName(_ info: kinfo_proc) -> String {
         withUnsafeBytes(of: info.kp_proc.p_comm) { bytes in
             String(decoding: bytes.prefix { $0 != 0 }, as: UTF8.self)

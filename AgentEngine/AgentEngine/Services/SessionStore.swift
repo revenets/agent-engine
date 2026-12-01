@@ -21,6 +21,7 @@ final class SessionStore: ObservableObject {
     @Published private(set) var sessions: [SessionKey: AgentSession] = [:] {
         didSet { scheduleSave() }
     }
+    @Published private(set) var claudeBackgroundSessions: [ClaudeBackgroundSessions.Report] = []
     private var endedAt: [SessionKey: Date] = [:]
     private let reducer = StateReducer()
     private let aggregator = StateAggregator()
@@ -44,19 +45,70 @@ final class SessionStore: ObservableObject {
     }
     
     var sortedSessions: [AgentSession] {
-        sessions.values.sorted { $0.createdAt < $1.createdAt }
+        var visible = sessions
+        for report in claudeBackgroundSessions {
+            let key = SessionKey(providerID: .claude, externalSessionID: report.sessionID)
+            if visible[key] != nil { continue }
+
+            if let parentID = report.parentSessionID,
+               let parent = visible[SessionKey(providerID: .claude, externalSessionID: parentID)] {
+                var row = parent
+                var forks = row.claudeForks ?? [:]
+                // The registry PID can be a wrapper around the worker that sends hooks.
+                let pid = forks.first { $0.value.sessionID == report.sessionID }?.key ?? report.processID
+                var fork = forks[pid] ?? .init(isWorking: report.isWorking, updatedAt: report.statusUpdatedAt)
+                if report.statusUpdatedAt >= fork.updatedAt {
+                    fork.isWorking = report.isWorking
+                    fork.updatedAt = report.statusUpdatedAt
+                }
+                fork.sessionID = report.sessionID
+                fork.workingDirectory = fork.workingDirectory ?? report.workingDirectory
+                forks[pid] = fork
+                row.claudeForks = forks
+                visible[row.id] = row
+            } else if report.isWorking {
+                visible[key] = AgentSession(id: key, projectName: HookEventMapper.projectName(for: report.workingDirectory),
+                                            workingDirectory: report.workingDirectory, state: .running,
+                                            createdAt: report.createdAt, updatedAt: report.statusUpdatedAt,
+                                            isClaudeBackground: true)
+            }
+        }
+        return visible.values.sorted { $0.createdAt < $1.createdAt }
     }
     
     var globalState: AgentSessionState {
-        aggregator.globalState(for: sessions.values)
+        aggregator.globalState(for: sortedSessions)
+    }
+
+    func updateClaudeBackgroundSessions(_ reports: [ClaudeBackgroundSessions.Report]) {
+        if reports != claudeBackgroundSessions { claudeBackgroundSessions = reports }
     }
     
     func receive(_ event: AgentEvent, now: Date = .now) {
         guard event.schemaVersion == 1 else { return }
         
         let key = SessionKey(providerID: event.providerID, externalSessionID: event.externalSessionID)
+        if event.type == .modelRequestCompleted,
+           sessions[key]?.state != .approvalRequired, sessions[key]?.state != .failed { return }
+
+        if event.type == .backgroundActivity {
+            guard let session = sessions[key], event.timestamp >= session.createdAt else { return }
+            let updated = reducer.reduce(session, event: event)
+            if updated != session { sessions[key] = updated }
+            return
+        }
         
-        if let current = sessions[key], event.timestamp < current.updatedAt || event.id == current.lastEventID { return }
+        if let current = sessions[key] {
+            if event.id == current.lastEventID { return }
+            if event.timestamp < current.updatedAt {
+                let updated = reducer.reduceLateEvent(current, event: event)
+                if updated != current {
+                    sessions[key] = updated
+                    if updated.state != current.state { reportStateChange(updated.state, at: event.timestamp, now: now) }
+                }
+                return
+            }
+        }
         if let ended = endedAt[key], event.timestamp <= ended { return }
         
         if event.type == .sessionEnded {
@@ -69,11 +121,21 @@ final class SessionStore: ObservableObject {
         let updated = reducer.reduce(previous, event: event)
         sessions[key] = updated
 
-        let isNewAlert = [.attentionRequired, .approvalRequired, .failed, .turnCompleted].contains(event.type)
-        // Events replayed from the inbox after a restart are old news.
-        if isNewAlert || updated.state != previous?.state, now.timeIntervalSince(event.timestamp) < Self.alertFreshness {
-            onStateChange?(updated.state)
+        let isNewAlert = switch (event.type, updated.state) {
+        case (.attentionRequired, .waiting), (.approvalRequired, .approvalRequired),
+             (.failed, .failed), (.turnCompleted, .completed):
+            true
+        default:
+            false
         }
+        if isNewAlert || updated.state != previous?.state {
+            reportStateChange(updated.state, at: event.timestamp, now: now)
+        }
+    }
+
+    private func reportStateChange(_ state: AgentSessionState, at timestamp: Date, now: Date) {
+        // Events replayed from the inbox after a restart are old news.
+        if now.timeIntervalSince(timestamp) < Self.alertFreshness { onStateChange?(state) }
     }
     
     /// Called when the user opens a session's terminal: a finished turn is cleared, an open request stops blinking.
@@ -92,6 +154,9 @@ final class SessionStore: ObservableObject {
         session.attentionReason = nil
         session.waitingSince = nil
         session.isAcknowledged = false
+        session.approvalToolID = nil
+        session.codexApproval = nil
+        session.codexModelFailure = nil
         session.backgroundAgentIDs = []
         session.mainTurnFinished = false
         session.updatedAt = .now
@@ -109,7 +174,15 @@ final class SessionStore: ObservableObject {
             let silence = now.timeIntervalSince(session.updatedAt)
             if silence > Self.sessionLifetime {
                 updated[key] = nil
-            } else if session.state == .running, silence > Self.runningTimeout {
+                continue
+            }
+            for (pid, fork) in session.claudeForks ?? [:]
+                where fork.isWorking && now.timeIntervalSince(fork.updatedAt) > Self.runningTimeout {
+                // A quiet fork can still own running shells. Its output directory stays in scope while it lives.
+                updated[key]?.claudeForks?[pid]?.isWorking = false
+            }
+            if session.state == .running,
+               now.timeIntervalSince(max(session.updatedAt, session.backgroundActivityAt ?? session.updatedAt)) > Self.runningTimeout {
                 updated[key]?.state = .disconnected
             }
         }
@@ -122,17 +195,20 @@ final class SessionStore: ObservableObject {
     func removeExitedSessions(now: Date = .now,
                               isRunning: (_ processID: Int32, _ providerID: ProviderID) -> Bool,
                               isUserSession: (_ processID: Int32) -> Bool = { _ in true }) {
-        let exited = sessions.values.filter { session in
-            guard let pid = session.terminalContext?.agentProcessID else { return false }
-            return !isRunning(pid, session.id.providerID) || !isUserSession(pid)
-        }
-        guard !exited.isEmpty else { return }
         var updated = sessions
-        for session in exited {
-            updated[session.id] = nil
-            endedAt[session.id] = now
+        for (key, session) in sessions {
+            if let pid = session.terminalContext?.agentProcessID,
+               !isRunning(pid, key.providerID) || !isUserSession(pid) {
+                updated[key] = nil
+                endedAt[key] = now
+                continue
+            }
+            if let forks = session.claudeForks {
+                let running = forks.filter { isRunning($0.key, .claude) }
+                updated[key]?.claudeForks = running.isEmpty ? nil : running
+            }
         }
-        sessions = updated
+        if updated != sessions { sessions = updated }
     }
 
     /// Writes pending changes immediately; called before the app quits.

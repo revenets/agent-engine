@@ -1,6 +1,12 @@
 {
   "sourceLanguage" : "en",
   "strings" : {
+    "%@ contains an invalid hooks configuration and was left unchanged." : {
+      "localizations" : {
+        "de" : { "stringUnit" : { "state" : "translated", "value" : "%1$@ enthält eine ungültige Hook-Konfiguration und wurde nicht verändert." } },
+        "uk" : { "stringUnit" : { "state" : "translated", "value" : "%1$@ містить некоректні налаштування хуків, тому файл залишено без змін." } }
+      }
+    },
     "%@ is not installed." : {
       "localizations" : {
         "de" : { "stringUnit" : { "state" : "translated", "value" : "%1$@ ist nicht installiert." } },
@@ -35,6 +41,24 @@
       "localizations" : {
         "de" : { "stringUnit" : { "state" : "translated", "value" : "Agenten" } },
         "uk" : { "stringUnit" : { "state" : "translated", "value" : "Агенти" } }
+      }
+    },
+    "Choose an executable Codex file." : {
+      "localizations" : {
+        "de" : { "stringUnit" : { "state" : "translated", "value" : "Wähle eine ausführbare Codex-Datei aus." } },
+        "uk" : { "stringUnit" : { "state" : "translated", "value" : "Виберіть виконуваний файл Codex." } }
+      }
+    },
+    "Choose…" : {
+      "localizations" : {
+        "de" : { "stringUnit" : { "state" : "translated", "value" : "Auswählen …" } },
+        "uk" : { "stringUnit" : { "state" : "translated", "value" : "Вибрати…" } }
+      }
+    },
+    "Codex executable for plan limits" : {
+      "localizations" : {
+        "de" : { "stringUnit" : { "state" : "translated", "value" : "Codex-Programm für Tariflimits" } },
+        "uk" : { "stringUnit" : { "state" : "translated", "value" : "Виконуваний файл Codex для лімітів тарифу" } }
       }
     },
     "Collapse the agent list automatically" : {
