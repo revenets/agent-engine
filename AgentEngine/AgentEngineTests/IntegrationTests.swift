@@ -630,6 +630,38 @@ final class UsageTests: XCTestCase {
         XCTAssertEqual(withWindow.contextPercent(for: codex).map { Int($0.rounded()) }, 1)
     }
 
+    func testAStaleSessionCannotLowerPlanLimitsForTheSameWindow() throws {
+        let directory = FileManager.default.temporaryDirectory.appendingPathComponent(UUID().uuidString, isDirectory: true)
+        defer { try? FileManager.default.removeItem(at: directory) }
+        let files = UsageDirectory(directory: directory)
+        let fiveHourReset = Date(timeIntervalSinceNow: 3600)
+        let weeklyReset = Date(timeIntervalSinceNow: 86_400)
+        try files.write(SessionUsage(providerID: .claude, sessionID: "live", contextPercent: 45,
+                                     fiveHour: .init(usedPercent: 100, resetsAt: fiveHourReset),
+                                     sevenDay: .init(usedPercent: 31, resetsAt: weeklyReset)))
+        try files.write(SessionUsage(providerID: .claude, sessionID: "stale", contextPercent: 10,
+                                     fiveHour: .init(usedPercent: 88, resetsAt: fiveHourReset),
+                                     sevenDay: .init(usedPercent: 29, resetsAt: weeklyReset)))
+
+        let store = UsageStore(directory: files, codexContextWindow: { _ in nil })
+        store.reload()
+        let live = SessionKey(providerID: .claude, externalSessionID: "live")
+        let stale = SessionKey(providerID: .claude, externalSessionID: "stale")
+        XCTAssertEqual(store.countdownText(for: live), store.countdownText(for: stale))
+        XCTAssertNotNil(store.countdownText(for: live))
+        XCTAssertEqual(store.sevenDayText(for: live), "7d 31%")
+        XCTAssertEqual(store.contextText(for: stale), "10% context")
+
+        let nextWindow = Date(timeIntervalSinceNow: 6 * 3600)
+        try files.write(SessionUsage(providerID: .claude, sessionID: "live", contextPercent: 45,
+                                     fiveHour: .init(usedPercent: 3, resetsAt: nextWindow),
+                                     sevenDay: .init(usedPercent: 31, resetsAt: weeklyReset)))
+        store.reload()
+        XCTAssertEqual(store.limitText(for: live), "5h 3%")
+        XCTAssertNil(store.countdownText(for: live))
+        XCTAssertEqual(store.sevenDayText(for: stale), "7d 31%")
+    }
+
     func testOldUsageFilesAreDeleted() throws {
         let directory = FileManager.default.temporaryDirectory.appendingPathComponent(UUID().uuidString, isDirectory: true)
         defer { try? FileManager.default.removeItem(at: directory) }

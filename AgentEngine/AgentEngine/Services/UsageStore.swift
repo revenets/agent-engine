@@ -50,7 +50,8 @@ nonisolated struct UsageDirectory {
 @MainActor
 final class UsageStore: ObservableObject {
     @Published private(set) var sessions: [SessionKey: SessionUsage] = [:]
-    /// The most recent plan-limit report per provider; limits are account-wide, not per session.
+    /// Account-wide plan limits per provider. Sessions report snapshots of the same windows,
+    /// and a quiet session can keep writing an older percentage after another has seen more use.
     @Published private(set) var planLimits: [ProviderID: SessionUsage] = [:]
 
     private let directory: UsageDirectory
@@ -83,9 +84,9 @@ final class UsageStore: ObservableObject {
         let reports = directory.readAll(maxAge: SessionStore.sessionLifetime, now: now)
         let updatedSessions = Dictionary(reports.map { ($0.usage.key, $0.usage) }, uniquingKeysWith: { $1 })
         var updatedLimits: [ProviderID: SessionUsage] = [:]
-        for report in reports.sorted(by: { $0.updatedAt < $1.updatedAt })
-        where report.usage.planLimitText(now: now) != nil {
-            updatedLimits[report.usage.providerID] = report.usage
+        for report in reports where report.usage.planLimitText(now: now) != nil {
+            let provider = report.usage.providerID
+            updatedLimits[provider] = Self.mergedPlanLimits(updatedLimits[provider], report.usage)
         }
         if updatedSessions != sessions { sessions = updatedSessions }
         if updatedLimits != planLimits { planLimits = updatedLimits }
@@ -136,5 +137,30 @@ final class UsageStore: ObservableObject {
     /// Claude's weekly Fable window. The same for every Claude session.
     func fableText(for key: SessionKey, now: Date = .now) -> String? {
         planLimits[key.providerID]?.fableText(now: now)
+    }
+
+    /// One window per provider. The same reset time keeps the higher percentage, because usage
+    /// climbs until the window rolls. A later reset time is the next window, so its percentage replaces the old one.
+    static func mergedPlanLimits(_ current: SessionUsage?, _ incoming: SessionUsage) -> SessionUsage {
+        guard var merged = current else { return incoming }
+        merged.fiveHour = fresherWindow(merged.fiveHour, incoming.fiveHour)
+        merged.sevenDay = fresherWindow(merged.sevenDay, incoming.sevenDay)
+        merged.fable = fresherWindow(merged.fable, incoming.fable)
+        return merged
+    }
+
+    private static let sameWindowTolerance: TimeInterval = 60
+
+    private static func fresherWindow(_ current: SessionUsage.Window?, _ incoming: SessionUsage.Window?) -> SessionUsage.Window? {
+        switch (current, incoming) {
+        case (nil, let incoming):
+            return incoming
+        case (let current?, nil):
+            return current
+        case let (current?, incoming?):
+            if incoming.resetsAt > current.resetsAt + sameWindowTolerance { return incoming }
+            if current.resetsAt > incoming.resetsAt + sameWindowTolerance { return current }
+            return incoming.usedPercent >= current.usedPercent ? incoming : current
+        }
     }
 }
