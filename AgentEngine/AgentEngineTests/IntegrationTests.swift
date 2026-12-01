@@ -7,6 +7,14 @@ import XCTest
 final class HookEventMapperTests: XCTestCase {
     private let claude = HookEventMapper(providerID: .claude)
 
+    func testForkedSessionStartIsNotASeparateAgent() {
+        let forked: [String: Any] = ["session_id": "forked", "cwd": "/tmp/p", "hook_event_name": "SessionStart", "source": "fork"]
+        XCTAssertNil(claude.event(from: forked, terminal: nil))
+
+        let resumed: [String: Any] = ["session_id": "resumed", "cwd": "/tmp/p", "hook_event_name": "SessionStart", "source": "resume"]
+        XCTAssertEqual(claude.event(from: resumed, terminal: nil)?.type, .sessionStarted)
+    }
+
     func testMapsLifecycleHooks() {
         let cases: [(String, AgentEventType)] = [
             ("SessionStart", .sessionStarted), ("UserPromptSubmit", .workStarted), ("PostToolUse", .progress),
@@ -360,6 +368,10 @@ final class SessionExpiryTests: XCTestCase {
         store.removeExitedSessions(isRunning: { pid, _ in pid == 222 })
         XCTAssertEqual(Set(store.sessions.keys.map(\.externalSessionID)), ["alive", "unknown"])
 
+        store.receive(event("fork", pid: 333, at: start))
+        store.removeExitedSessions(isRunning: { _, _ in true }, isUserSession: { $0 != 333 })
+        XCTAssertEqual(Set(store.sessions.keys.map(\.externalSessionID)), ["alive", "unknown"])
+
         store.receive(event("exited", pid: 111, at: start.addingTimeInterval(-1)))
         XCTAssertNil(store.sessions[SessionKey(providerID: .codex, externalSessionID: "exited")])
     }
@@ -367,6 +379,8 @@ final class SessionExpiryTests: XCTestCase {
     func testAgentRunningCheckMatchesProcessName() {
         XCTAssertFalse(TerminalDetector.isAgentRunning(processID: getpid(), providerID: .claude))
         XCTAssertFalse(TerminalDetector.isAgentRunning(processID: 999_999, providerID: .codex))
+        XCTAssertFalse(TerminalDetector.isForkedAgent(processID: getpid()))
+        XCTAssertFalse(TerminalDetector.isForkedAgent(processID: 999_999))
     }
 
     func testPersistenceSkipsUnreadableEntries() throws {

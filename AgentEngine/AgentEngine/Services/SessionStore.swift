@@ -118,10 +118,13 @@ final class SessionStore: ObservableObject {
     }
     
     /// Drops sessions whose agent process has exited, e.g. after Ctrl+C, when `SessionEnd` comes late or never.
-    func removeExitedSessions(now: Date = .now, isRunning: (_ processID: Int32, _ providerID: ProviderID) -> Bool) {
+    /// A forked background copy is not a session of its own, so `isUserSession` drops it while its process lives.
+    func removeExitedSessions(now: Date = .now,
+                              isRunning: (_ processID: Int32, _ providerID: ProviderID) -> Bool,
+                              isUserSession: (_ processID: Int32) -> Bool = { _ in true }) {
         let exited = sessions.values.filter { session in
             guard let pid = session.terminalContext?.agentProcessID else { return false }
-            return !isRunning(pid, session.id.providerID)
+            return !isRunning(pid, session.id.providerID) || !isUserSession(pid)
         }
         guard !exited.isEmpty else { return }
         var updated = sessions

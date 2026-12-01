@@ -19,6 +19,10 @@ enum HookCommand {
                   from: payload,
                   terminal: TerminalDetector.current(providerID: provider, workingDirectory: payload["cwd"] as? String))
         else { return 0 }
+        // A forked background copy reports the same project as the session it was split from.
+        if let pid = event.terminalContext?.agentProcessID, TerminalDetector.isForkedAgent(processID: pid) {
+            return 0
+        }
         try? EventInbox().write(event)
         return 0
     }

@@ -38,7 +38,8 @@ struct HookEventMapper {
 
     private func mapping(hookName: String, payload: [String: Any]) -> (AgentEventType, AttentionReason?)? {
         switch hookName {
-        case "SessionStart": (.sessionStarted, nil)
+        case "SessionStart":
+            payload["source"] as? String == "fork" ? nil : (.sessionStarted, nil)
         case "UserPromptSubmit": (.workStarted, nil)
         case "PostToolUse": (Self.isSubagent(payload) ? .subagentProgress : .progress, nil)
         case "PreToolUse":

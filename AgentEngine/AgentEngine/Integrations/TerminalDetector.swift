@@ -32,6 +32,12 @@ nonisolated enum TerminalDetector {
         return commandName(info) == name
     }
 
+    /// Claude's `--fork-session` process is a background copy of a conversation, not another agent the user started.
+    /// The argument list is only checked for that flag and is never stored.
+    static func isForkedAgent(processID: Int32) -> Bool {
+        arguments(of: processID).contains("--fork-session")
+    }
+
     /// `__CFBundleIdentifier` is inherited from the app that launched the shell and is more reliable
     /// than `TERM_PROGRAM`, which editors such as Cursor sometimes leave set to another terminal's value.
     static func bundleID(from environment: [String: String]) -> String? {
@@ -127,6 +133,22 @@ nonisolated enum TerminalDetector {
         return withUnsafeBytes(of: info.pvi_cdir.vip_path) { bytes in
             String(cString: bytes.bindMemory(to: CChar.self).baseAddress!)
         }
+    }
+
+    /// `KERN_PROCARGS2` layout: argc, executable path, then that many argument strings.
+    private static func arguments(of pid: pid_t) -> [String] {
+        var mib: [Int32] = [CTL_KERN, KERN_PROCARGS2, pid]
+        var size = 0
+        guard sysctl(&mib, 3, nil, &size, nil, 0) == 0, size > MemoryLayout<Int32>.size else { return [] }
+        var buffer = [UInt8](repeating: 0, count: size)
+        guard sysctl(&mib, 3, &buffer, &size, nil, 0) == 0 else { return [] }
+        let argc = buffer.withUnsafeBytes { $0.load(as: Int32.self) }
+        guard argc > 0, argc < 4096 else { return [] }
+        let strings = buffer[MemoryLayout<Int32>.size..<size]
+            .split(separator: 0, omittingEmptySubsequences: true)
+            .map { String(decoding: $0, as: UTF8.self) }
+        guard strings.count > Int(argc) else { return [] }
+        return Array(strings.dropFirst().prefix(Int(argc)))
     }
 
     /// Reads another same-user process's environment from `KERN_PROCARGS2`

@@ -45,9 +45,12 @@ final class AppServices {
             MainActor.assumeIsolated { store.saveNow() }
         }
 
-        store.removeExitedSessions(isRunning: TerminalDetector.isAgentRunning)
+        store.removeExitedSessions(isRunning: TerminalDetector.isAgentRunning, isUserSession: { !TerminalDetector.isForkedAgent(processID: $0) })
         exitCheckTimer = Timer.scheduledTimer(withTimeInterval: 5, repeats: true) { [store] _ in
-            MainActor.assumeIsolated { store.removeExitedSessions(isRunning: TerminalDetector.isAgentRunning) }
+            MainActor.assumeIsolated {
+                store.removeExitedSessions(isRunning: TerminalDetector.isAgentRunning,
+                                           isUserSession: { !TerminalDetector.isForkedAgent(processID: $0) })
+            }
         }
 
         store.expireStaleSessions()
