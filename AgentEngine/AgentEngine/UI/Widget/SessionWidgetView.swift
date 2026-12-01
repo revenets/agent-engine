@@ -16,6 +16,19 @@ struct SessionWidgetView: View {
     static let baseWidth: CGFloat = 280
     /// The same row once Claude's weekly Fable limit is shown beside them.
     static let fableWidth: CGFloat = 360
+    /// "5h resets in 1:05:09 · 7d 100%" beside the provider name. The 7-day figure stays visible.
+    static let countdownWidth: CGFloat = 320
+    /// That countdown plus a Fable percentage.
+    static let countdownFableWidth: CGFloat = 400
+
+    static func width(showsCountdown: Bool, showsFable: Bool) -> CGFloat {
+        switch (showsCountdown, showsFable) {
+        case (true, true): countdownFableWidth
+        case (true, false): countdownWidth
+        case (false, true): fableWidth
+        case (false, false): baseWidth
+        }
+    }
 
     @EnvironmentObject private var store: SessionStore
     @EnvironmentObject private var usage: UsageStore
@@ -47,7 +60,8 @@ struct SessionWidgetView: View {
         let scale = CGFloat(self.scale)
         let expanded = isExpanded
         let showsFable = expanded && store.sortedSessions.contains { usage.fableText(for: $0.id, now: now) != nil }
-        let width = (showsFable ? Self.fableWidth : Self.baseWidth) * scale
+        let showsCountdown = expanded && usage.showsFiveHourCountdown
+        let width = Self.width(showsCountdown: showsCountdown, showsFable: showsFable) * scale
         return SessionListView(
             sessions: store.sortedSessions,
             now: now,
@@ -61,6 +75,7 @@ struct SessionWidgetView: View {
         .environment(\.widgetScale, scale)
         .animation(reduceMotion ? nil : .easeInOut(duration: SessionWidgetController.hoverAnimationDuration), value: expanded)
         .animation(reduceMotion ? nil : .easeInOut(duration: SessionWidgetController.hoverAnimationDuration), value: showsFable)
+        .animation(reduceMotion ? nil : .easeInOut(duration: SessionWidgetController.hoverAnimationDuration), value: showsCountdown)
         .background(.regularMaterial, in: RoundedRectangle(cornerRadius: 14 * scale, style: .continuous))
         .overlay {
             RoundedRectangle(cornerRadius: 14 * scale, style: .continuous)
@@ -292,12 +307,12 @@ private struct ProviderSessionGroup: View {
             Text(provider.displayName)
                 .font(.system(size: 12 * scale, weight: .semibold))
                 .lineLimit(1)
-                .layoutPriority(1)
             Spacer(minLength: 8 * scale)
             if !isCompact, showsPlanLimits {
                 planLimits
                     .font(.system(size: 11 * scale))
                     .lineLimit(1)
+                    .layoutPriority(1)
                     .help(planHelp)
             }
         }
@@ -323,7 +338,7 @@ private struct ProviderSessionGroup: View {
 
     private var planHelp: String {
         guard let countdownText else { return "Account usage limits" }
-        return "The 5-hour usage limit is full. It resets in \(countdownText)."
+        return "The 5-hour usage limit resets in \(countdownText)."
     }
 }
 

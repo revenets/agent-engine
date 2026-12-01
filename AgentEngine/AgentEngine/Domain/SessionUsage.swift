@@ -38,9 +38,13 @@ nonisolated struct SessionUsage: Codable, Equatable, Sendable {
     func sevenDayText(now: Date = .now) -> String? { Self.text("7d", sevenDay, now: now) }
     func fableText(now: Date = .now) -> String? { Self.text("Fable", fable, now: now) }
 
-    /// Time left until the exhausted 5-hour window resets, e.g. "1:05:09". Nil while allowance remains.
+    /// Claude wraps the turn up at this share of the 5-hour window on the standard plan
+    /// (later on Max). The status line reaches 100% only once a request is refused.
+    static let fiveHourWrapUpPercent: Double = 95
+
+    /// Time left until the 5-hour window resets, e.g. "1:05:09", once Claude is wrapping the turn up.
     func fiveHourCountdown(now: Date = .now) -> String? {
-        guard let fiveHour, fiveHour.resetsAt > now, fiveHour.usedPercent.rounded() >= 100 else { return nil }
+        guard let fiveHour, fiveHour.resetsAt > now, fiveHour.usedPercent >= Self.fiveHourWrapUpPercent else { return nil }
         return Self.countdown(until: fiveHour.resetsAt, now: now)
     }
 

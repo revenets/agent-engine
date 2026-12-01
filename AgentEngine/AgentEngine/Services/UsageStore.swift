@@ -91,7 +91,7 @@ final class UsageStore: ObservableObject {
         if updatedLimits != planLimits { planLimits = updatedLimits }
     }
 
-    /// True while a provider's 5-hour window is exhausted, so the countdown can tick.
+    /// True while a provider's 5-hour window has reached Claude's wrap-up point, so the countdown can tick.
     var showsFiveHourCountdown: Bool {
         planLimits.values.contains { $0.showsFiveHourCountdown }
     }
@@ -101,7 +101,7 @@ final class UsageStore: ObservableObject {
         planLimits[key.providerID]?.fiveHourText(now: now)
     }
 
-    /// Time until the provider's exhausted 5-hour window resets.
+    /// Time until the provider's 5-hour window resets, once Claude is wrapping the turn up.
     func countdownText(for key: SessionKey, now: Date = .now) -> String? {
         planLimits[key.providerID]?.fiveHourCountdown(now: now)
     }

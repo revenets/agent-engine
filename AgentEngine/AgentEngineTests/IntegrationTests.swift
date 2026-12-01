@@ -456,15 +456,28 @@ final class UsageTests: XCTestCase {
         XCTAssertEqual(exhausted.fiveHourCountdown(now: now), "1:05:09")
         XCTAssertEqual(exhausted.fiveHourCountdown(now: now.addingTimeInterval(3600 + 5 * 60 + 4)), "0:05")
 
+        let wrappingUp = SessionUsage(providerID: .claude, sessionID: "s1",
+                                      fiveHour: .init(usedPercent: 95, resetsAt: now.addingTimeInterval(3600)))
+        XCTAssertEqual(wrappingUp.fiveHourText(now: now), "5h 95%")
+        XCTAssertEqual(wrappingUp.fiveHourCountdown(now: now), "1:00:00")
+
+        let almostFull = SessionUsage(providerID: .codex, sessionID: "account-limits",
+                                      fiveHour: .init(usedPercent: 99.4, resetsAt: now.addingTimeInterval(3600)))
+        XCTAssertEqual(almostFull.fiveHourText(now: now), "5h 99%")
+        XCTAssertEqual(almostFull.fiveHourCountdown(now: now), "1:00:00")
+
         let inUse = SessionUsage(providerID: .codex, sessionID: "account-limits",
-                                 fiveHour: .init(usedPercent: 99.4, resetsAt: now.addingTimeInterval(3600)))
-        XCTAssertEqual(inUse.fiveHourText(now: now), "5h 99%")
+                                 fiveHour: .init(usedPercent: 94.9, resetsAt: now.addingTimeInterval(3600)))
+        XCTAssertEqual(inUse.fiveHourText(now: now), "5h 95%")
         XCTAssertNil(inUse.fiveHourCountdown(now: now))
 
         let live = SessionUsage(providerID: .claude, sessionID: "s1",
-                                fiveHour: .init(usedPercent: 100, resetsAt: Date.now.addingTimeInterval(90)))
+                                fiveHour: .init(usedPercent: 95, resetsAt: Date.now.addingTimeInterval(90)))
         XCTAssertTrue(live.showsFiveHourCountdown)
         XCTAssertFalse(inUse.showsFiveHourCountdown)
+        XCTAssertEqual(SessionWidgetView.width(showsCountdown: true, showsFable: false), SessionWidgetView.countdownWidth)
+        XCTAssertGreaterThan(SessionWidgetView.countdownWidth, SessionWidgetView.baseWidth)
+        XCTAssertEqual(SessionWidgetView.width(showsCountdown: true, showsFable: true), SessionWidgetView.countdownFableWidth)
     }
 
     func testExpiredPlanWindowsAreHidden() {
