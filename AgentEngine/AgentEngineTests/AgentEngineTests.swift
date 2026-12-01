@@ -178,6 +178,20 @@ final class AgentEngineTests: XCTestCase {
         XCTAssertFalse(session.mainTurnFinished)
     }
 
+    func testShellsStayListedAfterTheTurnAndClearOnTheNextStop() {
+        let reducer = StateReducer()
+        let finished = reducer.reduce(makeSession(state: .running),
+                                      event: makeEvent(type: .turnCompleted, shellTaskIDs: ["bdykqkf43"]))
+        XCTAssertEqual(finished.state, .completed)
+        XCTAssertEqual(finished.shellTaskIDs, ["bdykqkf43"])
+
+        let stillThere = reducer.reduce(finished, event: makeEvent(type: .workStarted))
+        XCTAssertEqual(stillThere.shellTaskIDs, ["bdykqkf43"])
+
+        let cleared = reducer.reduce(stillThere, event: makeEvent(type: .turnCompleted, shellTaskIDs: []))
+        XCTAssertEqual(cleared.shellTaskIDs, [])
+    }
+
     func testSubagentProgressOnlyClearsApproval() {
         let reducer = StateReducer()
         XCTAssertEqual(reducer.reduce(makeSession(state: .approvalRequired), event: makeEvent(type: .subagentProgress)).state, .running)
@@ -201,8 +215,10 @@ final class AgentEngineTests: XCTestCase {
         var object = try XCTUnwrap(JSONSerialization.jsonObject(with: JSONEncoder().encode(session)) as? [String: Any])
         object.removeValue(forKey: "backgroundAgentIDs")
         object.removeValue(forKey: "mainTurnFinished")
+        object.removeValue(forKey: "shellTaskIDs")
         let decoded = try JSONDecoder().decode(AgentSession.self, from: JSONSerialization.data(withJSONObject: object))
         XCTAssertEqual(decoded.backgroundAgentIDs, [])
+        XCTAssertEqual(decoded.shellTaskIDs, [])
         XCTAssertFalse(decoded.mainTurnFinished)
         XCTAssertEqual(decoded.state, .running)
     }
@@ -450,7 +466,8 @@ private extension AgentEngineTests {
         reason: AttentionReason? = nil,
         timestamp: Date = Date(timeIntervalSince1970: 1_700_000_100),
         id: UUID = UUID(),
-        agentID: String? = nil
+        agentID: String? = nil,
+        shellTaskIDs: [String]? = nil
     ) -> AgentEvent {
         AgentEvent(
             schemaVersion: 1,
@@ -463,7 +480,8 @@ private extension AgentEngineTests {
             workingDirectory: "/tmp/test-project",
             terminalContext: nil,
             timestamp: timestamp,
-            agentID: agentID
+            agentID: agentID,
+            shellTaskIDs: shellTaskIDs
         )
     }
 }

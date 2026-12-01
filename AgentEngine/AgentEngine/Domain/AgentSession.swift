@@ -33,9 +33,12 @@ struct AgentSession: Identifiable, Codable, Equatable, Sendable {
     @DecodedDefault var backgroundAgentIDs: Set<String> = []
     /// The main turn already stopped. Done waits until `backgroundAgentIDs` is empty.
     @DecodedDefault var mainTurnFinished = false
+    /// Opaque ids of background shell commands still running. Their command lines are never stored.
+    @DecodedDefault var shellTaskIDs: Set<String> = []
 
     var needsAction: Bool { state.needsAction }
     var backgroundTaskCount: Int { backgroundAgentIDs.count }
+    var shellTaskCount: Int { shellTaskIDs.count }
 }
 
 /// A Codable value that stays at its default when an older session file has no key for it.

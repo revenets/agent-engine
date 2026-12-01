@@ -1,3 +1,4 @@
+import Darwin
 import Foundation
 import XCTest
 @testable import AgentEngine
@@ -105,6 +106,45 @@ final class HookEventMapperTests: XCTestCase {
         XCTAssertEqual(started?.agentID, "agent-1")
         XCTAssertEqual(claude.event(from: stop, terminal: nil)?.type, .backgroundStopped)
         XCTAssertNil(claude.event(from: payload("SubagentStart"), terminal: nil))
+    }
+
+    func testStopKeepsShellIdsAndDropsTheCommand() throws {
+        var stop = payload("Stop")
+        stop["background_tasks"] = [
+            ["id": "bdykqkf43", "type": "shell", "status": "running", "command": "echo secret"],
+            ["id": "agent-1", "type": "subagent", "description": "hidden"],
+            ["id": "../etc", "type": "shell"],
+        ]
+        let event = try XCTUnwrap(claude.event(from: stop, terminal: nil))
+        XCTAssertEqual(event.shellTaskIDs, ["bdykqkf43"])
+        let encoded = String(decoding: try JSONEncoder().encode(event), as: UTF8.self)
+        XCTAssertFalse(encoded.contains("secret"))
+        XCTAssertFalse(encoded.contains("hidden"))
+        XCTAssertNil(claude.event(from: payload("Stop"), terminal: nil)?.shellTaskIDs)
+
+        var cleared = payload("Stop")
+        cleared["background_tasks"] = []
+        XCTAssertEqual(claude.event(from: cleared, terminal: nil)?.shellTaskIDs, [])
+    }
+
+    func testShellOutputPathMatchesClaudeTaskDirectory() {
+        let url = ShellOutputFile.url(
+            sessionID: "03afea34-f4ff-4daa-8a4e-6cd72ddf49c3",
+            taskID: "bdykqkf43",
+            workingDirectory: "/Users/Revenets_1/Desktop/piparo/smartcoach"
+        )
+        XCTAssertEqual(
+            url?.path,
+            "/private/tmp/claude-\(getuid())/-Users-Revenets-1-Desktop-piparo-smartcoach/03afea34-f4ff-4daa-8a4e-6cd72ddf49c3/tasks/bdykqkf43.output"
+        )
+        XCTAssertTrue(ShellOutputFile.isShellFileID("bdykqkf43"))
+        XCTAssertFalse(ShellOutputFile.isShellFileID("a074d83eb61d17595"))
+        XCTAssertNil(ShellOutputFile.url(sessionID: "../etc", taskID: "bdykqkf43", workingDirectory: "/tmp/project"))
+        XCTAssertNil(ShellOutputFile.url(sessionID: "abc", taskID: "bad id", workingDirectory: "/tmp/project"))
+
+        let script = ShellOutputOpener.script(following: [url].compactMap { $0 })
+        XCTAssertTrue(script?.contains("do script \"tail -f '/private/tmp/claude-") == true)
+        XCTAssertNil(ShellOutputOpener.script(following: [URL(fileURLWithPath: "/tmp/notes.txt")]))
     }
 
     func testSubagentToolUseIsNotMainAgentProgress() {
@@ -372,7 +412,35 @@ final class UsageTests: XCTestCase {
         XCTAssertEqual(usage.contextText, "34% context")
         XCTAssertEqual(usage.planLimitText(), "5h 24% · 7d 41%")
         XCTAssertEqual(StatusLineCommand.summary(of: usage), "34% context · 5h 24% · 7d 41%")
+        XCTAssertNil(usage.fableText())
         XCTAssertFalse(String(decoding: try JSONEncoder().encode(usage), as: UTF8.self).contains("secret"))
+    }
+
+    func testReadsClaudeFableWindowWithoutOtherModelBuckets() throws {
+        let payload: [String: Any] = [
+            "session_id": "s1",
+            "rate_limits": [
+                "five_hour": ["used_percentage": 33, "resets_at": 4_000_000_000],
+                "seven_day": ["used_percentage": 22, "resets_at": 4_000_000_000],
+                "model_scoped": [
+                    ["display_name": "Sonnet", "utilization": 10, "resets_at": "2030-01-01T00:00:00Z"],
+                    ["display_name": "Fable", "utilization": 55.4, "resets_at": "2030-01-08T16:00:00.211Z"],
+                ],
+            ],
+        ]
+        let usage = try XCTUnwrap(UsageReport.fromClaudeStatusLine(payload))
+        XCTAssertEqual(usage.fableText(), "Fable 55%")
+        let reset = ISO8601DateFormatter()
+        reset.formatOptions = [.withInternetDateTime, .withFractionalSeconds]
+        XCTAssertEqual(usage.fable?.resetsAt, reset.date(from: "2030-01-08T16:00:00.211Z"))
+        XCTAssertEqual(usage.planLimitText(), "5h 33% · 7d 22% · Fable 55%")
+        XCTAssertFalse(String(decoding: try JSONEncoder().encode(usage), as: UTF8.self).contains("Sonnet"))
+
+        let named = try XCTUnwrap(UsageReport.fromClaudeStatusLine([
+            "session_id": "s1",
+            "rate_limits": ["seven_day_fable": ["used_percentage": 12, "resets_at": 4_000_000_000]],
+        ]))
+        XCTAssertEqual(named.fableText(), "Fable 12%")
     }
 
     func testStatusLineWithoutNumbersReportsNothing() {

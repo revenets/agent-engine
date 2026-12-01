@@ -132,4 +132,9 @@ final class UsageStore: ObservableObject {
     func sevenDayText(for key: SessionKey, now: Date = .now) -> String? {
         planLimits[key.providerID]?.sevenDayText(now: now)
     }
+
+    /// Claude's weekly Fable window. The same for every Claude session.
+    func fableText(for key: SessionKey, now: Date = .now) -> String? {
+        planLimits[key.providerID]?.fableText(now: now)
+    }
 }

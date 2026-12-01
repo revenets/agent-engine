@@ -31,7 +31,8 @@ struct HookEventMapper {
             terminalContext: terminal(),
             timestamp: now,
             toolUseID: toolUseID,
-            agentID: agentID
+            agentID: agentID,
+            shellTaskIDs: Self.shellTaskIDs(hookName: hookName, payload: payload)
         )
     }
 
@@ -63,6 +64,34 @@ struct HookEventMapper {
 
     private static func isSubagent(_ payload: [String: Any]) -> Bool {
         agentID(payload) != nil
+    }
+
+    private static let taskIDCharacters = CharacterSet(charactersIn: "ABCDEFGHIJKLMNOPQRSTUVWXYZabcdefghijklmnopqrstuvwxyz0123456789")
+
+    /// In-flight shells from a Stop hook. Commands and descriptions in `background_tasks` are never read.
+    private static func shellTaskIDs(hookName: String, payload: [String: Any]) -> [String]? {
+        guard hookName == "Stop" || hookName == "SubagentStop",
+              let tasks = payload["background_tasks"] as? [Any]
+        else { return nil }
+        var ids: [String] = []
+        var seen = Set<String>()
+        for case let task as [String: Any] in tasks {
+            guard task["type"] as? String == "shell",
+                  let id = taskID(task["id"]),
+                  seen.insert(id).inserted
+            else { continue }
+            ids.append(id)
+        }
+        return ids
+    }
+
+    private static func taskID(_ value: Any?) -> String? {
+        guard let raw = value as? String else { return nil }
+        let id = raw.trimmingCharacters(in: .whitespacesAndNewlines)
+        guard (1...32).contains(id.count),
+              id.unicodeScalars.allSatisfy({ taskIDCharacters.contains($0) })
+        else { return nil }
+        return id
     }
 
     /// Background skills are counted by this opaque id. Their descriptions are never read.

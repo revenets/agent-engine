@@ -46,4 +46,6 @@ struct AgentEvent: Codable, Identifiable, Sendable {
     var toolUseID: String? = nil
     /// Opaque id of a background skill. Descriptions and prompts are never stored.
     var agentID: String? = nil
+    /// Running background shells, when this event reported the list. Nil leaves the session's shells unchanged.
+    var shellTaskIDs: [String]? = nil
 }

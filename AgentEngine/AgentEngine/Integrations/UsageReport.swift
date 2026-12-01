@@ -15,9 +15,11 @@ nonisolated enum UsageReport {
             contextPercent: number(context?["used_percentage"]),
             contextTokens: nil,
             fiveHour: window(limits?["five_hour"]),
-            sevenDay: window(limits?["seven_day"])
+            sevenDay: window(limits?["seven_day"]),
+            fable: fableWindow(limits)
         )
-        return usage.contextPercent == nil && usage.fiveHour == nil && usage.sevenDay == nil ? nil : usage
+        return usage.contextPercent == nil && usage.fiveHour == nil && usage.sevenDay == nil && usage.fable == nil
+            ? nil : usage
     }
 
     /// Codex `PostModelRequest`: the request's input tokens are what the context held at that point.
@@ -47,6 +49,21 @@ nonisolated enum UsageReport {
         return slug
     }
 
+    /// The Fable weekly bucket. Claude names it inside `model_scoped`, or as `seven_day_fable`.
+    private static func fableWindow(_ limits: [String: Any]?) -> SessionUsage.Window? {
+        if let rows = limits?["model_scoped"] as? [Any] {
+            for case let row as [String: Any] in rows {
+                guard let name = row["display_name"] as? String,
+                      name.trimmingCharacters(in: .whitespacesAndNewlines).caseInsensitiveCompare("Fable") == .orderedSame,
+                      let used = number(row["utilization"] ?? row["used_percentage"]),
+                      let resetsAt = resetDate(row["resets_at"])
+                else { continue }
+                return SessionUsage.Window(usedPercent: used, resetsAt: resetsAt)
+            }
+        }
+        return window(limits?["seven_day_fable"])
+    }
+
     private static func window(_ value: Any?) -> SessionUsage.Window? {
         guard let window = value as? [String: Any],
               let used = number(window["used_percentage"]),
@@ -57,5 +74,16 @@ nonisolated enum UsageReport {
 
     private static func number(_ value: Any?) -> Double? {
         (value as? NSNumber).map(\.doubleValue)
+    }
+
+    /// `five_hour` uses unix seconds. A scoped row may use that or an ISO 8601 timestamp.
+    private static func resetDate(_ value: Any?) -> Date? {
+        if let seconds = number(value) { return Date(timeIntervalSince1970: seconds) }
+        guard let text = value as? String else { return nil }
+        let parser = ISO8601DateFormatter()
+        parser.formatOptions = [.withInternetDateTime, .withFractionalSeconds]
+        if let date = parser.date(from: text) { return date }
+        parser.formatOptions = [.withInternetDateTime]
+        return parser.date(from: text)
     }
 }

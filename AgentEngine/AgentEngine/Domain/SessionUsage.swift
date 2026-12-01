@@ -18,6 +18,8 @@ nonisolated struct SessionUsage: Codable, Equatable, Sendable {
     /// Account-wide plan limits; the same for every session of a provider.
     var fiveHour: Window?
     var sevenDay: Window?
+    /// Claude's separate weekly Fable window. Absent for Codex and for plans that have no Fable bucket.
+    var fable: Window? = nil
 
     var key: SessionKey { SessionKey(providerID: providerID, externalSessionID: sessionID) }
 
@@ -28,12 +30,13 @@ nonisolated struct SessionUsage: Codable, Equatable, Sendable {
     }
 
     func planLimitText(now: Date = .now) -> String? {
-        let parts = [fiveHourText(now: now), sevenDayText(now: now)].compactMap { $0 }
+        let parts = [fiveHourText(now: now), sevenDayText(now: now), fableText(now: now)].compactMap { $0 }
         return parts.isEmpty ? nil : parts.joined(separator: " · ")
     }
 
     func fiveHourText(now: Date = .now) -> String? { Self.text("5h", fiveHour, now: now) }
     func sevenDayText(now: Date = .now) -> String? { Self.text("7d", sevenDay, now: now) }
+    func fableText(now: Date = .now) -> String? { Self.text("Fable", fable, now: now) }
 
     /// Time left until the exhausted 5-hour window resets, e.g. "1:05:09". Nil while allowance remains.
     func fiveHourCountdown(now: Date = .now) -> String? {

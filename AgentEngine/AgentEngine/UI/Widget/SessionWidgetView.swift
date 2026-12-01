@@ -12,7 +12,10 @@ final class WidgetHoverState: ObservableObject {
 }
 
 struct SessionWidgetView: View {
+    /// Provider name plus the 5-hour and 7-day limits.
     static let baseWidth: CGFloat = 280
+    /// The same row once Claude's weekly Fable limit is shown beside them.
+    static let fableWidth: CGFloat = 360
 
     @EnvironmentObject private var store: SessionStore
     @EnvironmentObject private var usage: UsageStore
@@ -33,13 +36,18 @@ struct SessionWidgetView: View {
                 content(now: context.date)
             }
         } else {
-            content(now: .now)
+            // A running shell keeps writing its output file. The check picks that up between hooks.
+            TimelineView(.periodic(from: .now, by: 5)) { context in
+                content(now: context.date)
+            }
         }
     }
 
     private func content(now: Date) -> some View {
         let scale = CGFloat(self.scale)
         let expanded = isExpanded
+        let showsFable = expanded && store.sortedSessions.contains { usage.fableText(for: $0.id, now: now) != nil }
+        let width = (showsFable ? Self.fableWidth : Self.baseWidth) * scale
         return SessionListView(
             sessions: store.sortedSessions,
             now: now,
@@ -49,9 +57,10 @@ struct SessionWidgetView: View {
             markHandledOnlyWhenNeeded: true
         )
         .padding(6 * scale)
-        .frame(width: Self.baseWidth * scale, alignment: .leading)
+        .frame(width: width, alignment: .leading)
         .environment(\.widgetScale, scale)
         .animation(reduceMotion ? nil : .easeInOut(duration: SessionWidgetController.hoverAnimationDuration), value: expanded)
+        .animation(reduceMotion ? nil : .easeInOut(duration: SessionWidgetController.hoverAnimationDuration), value: showsFable)
         .background(.regularMaterial, in: RoundedRectangle(cornerRadius: 14 * scale, style: .continuous))
         .overlay {
             RoundedRectangle(cornerRadius: 14 * scale, style: .continuous)
@@ -171,14 +180,6 @@ extension AgentSessionState {
     }
 }
 
-extension AgentSession {
-    /// Status line, including a background-skill count when some are still running.
-    var statusLabel: String {
-        guard backgroundTaskCount > 0 else { return state.displayName }
-        return "\(state.displayName) · \(backgroundTaskCount) background"
-    }
-}
-
 /// One provider's sessions, in the order they were given. Every provider is its own section.
 struct SessionGroups {
     struct Group: Identifiable {
@@ -219,9 +220,11 @@ struct SessionListView: View {
             ForEach(SessionGroups.make(from: sessions)) { group in
                 ProviderSessionGroup(
                     sessions: group.sessions,
+                    now: now,
                     limitText: usage.limitText(for: group.sessions[0].id, now: now),
                     countdownText: usage.countdownText(for: group.sessions[0].id, now: now),
                     sevenDayText: usage.sevenDayText(for: group.sessions[0].id, now: now),
+                    fableText: usage.fableText(for: group.sessions[0].id, now: now),
                     isCompact: isCompact,
                     onSelect: onSelect,
                     handledAction: handledAction(for:),
@@ -248,9 +251,11 @@ struct SessionListView: View {
 /// Icon and account-wide limits once, then one line per project with its own status and context.
 private struct ProviderSessionGroup: View {
     let sessions: [AgentSession]
+    var now: Date
     var limitText: String?
     var countdownText: String?
     var sevenDayText: String?
+    var fableText: String?
     var isCompact: Bool
     let onSelect: (AgentSession) -> Void
     let handledAction: (AgentSession) -> (() -> Void)?
@@ -268,6 +273,7 @@ private struct ProviderSessionGroup: View {
             ForEach(sessions) { session in
                 GroupedSessionRow(
                     session: session,
+                    now: now,
                     contextPercent: contextPercent(session.id),
                     contextText: contextText(session.id),
                     isCompact: isCompact,
@@ -301,16 +307,18 @@ private struct ProviderSessionGroup: View {
     }
 
     private var showsPlanLimits: Bool {
-        countdownText != nil || limitText != nil || sevenDayText != nil
+        countdownText != nil || limitText != nil || sevenDayText != nil || fableText != nil
     }
 
     private var planLimits: Text {
+        let rest = [sevenDayText, fableText].compactMap { $0 }.joined(separator: " · ")
         if let countdownText {
+            let suffix = rest.isEmpty ? "" : " · \(rest)"
             return Text("5h resets in \(countdownText)").foregroundStyle(.orange).fontWeight(.medium)
-                + Text(sevenDayText.map { " · \($0)" } ?? "").foregroundStyle(.secondary)
+                + Text(suffix).foregroundStyle(.secondary)
         }
-        return Text([limitText, sevenDayText].compactMap { $0 }.joined(separator: " · "))
-            .foregroundStyle(.secondary)
+        let parts = [limitText, rest.isEmpty ? nil : rest].compactMap { $0 }
+        return Text(parts.joined(separator: " · ")).foregroundStyle(.secondary)
     }
 
     private var planHelp: String {
@@ -322,6 +330,7 @@ private struct ProviderSessionGroup: View {
 /// One project inside a provider group. The context ring's meaning is its tooltip.
 private struct GroupedSessionRow: View {
     let session: AgentSession
+    var now: Date
     var contextPercent: Double?
     var contextText: String?
     var isCompact: Bool
@@ -339,25 +348,46 @@ private struct GroupedSessionRow: View {
                     Text(session.projectName)
                         .font(.system(size: 12 * scale, weight: .semibold))
                         .lineLimit(1)
-                        .layoutPriority(0)
-                    Text(session.statusLabel)
+                        .layoutPriority(1)
+                    Text(session.state.displayName)
                         .font(.system(size: 11 * scale))
                         .foregroundStyle(.secondary)
                         .lineLimit(1)
-                        .layoutPriority(1)
+                        .layoutPriority(0)
                     Spacer(minLength: 6 * scale)
-                    if !isCompact, contextPercent != nil || contextText != nil {
-                        GroupedContext(percent: contextPercent, text: contextText)
+                    if session.backgroundTaskCount > 0 {
+                        BackgroundTaskBadge(count: session.backgroundTaskCount)
                             .layoutPriority(2)
                     }
-                    attention
                 }
                 .padding(.leading, 30 * scale)
                 .contentShape(Rectangle())
             }
             .buttonStyle(.plain)
+            .frame(maxWidth: .infinity, alignment: .leading)
+            .layoutPriority(0)
             .accessibilityLabel(accessibilityLabel)
             .accessibilityHint("Opens the terminal running this agent")
+
+            if !shellTaskIDs.isEmpty {
+                ShellTaskButton(count: shellTaskIDs.count) {
+                    ShellOutputOpener.open(session, taskIDs: shellTaskIDs)
+                }
+                .layoutPriority(2)
+            }
+            if showsTrailing {
+                Button(action: action) {
+                    HStack(spacing: 6 * scale) {
+                        if !isCompact, contextPercent != nil || contextText != nil {
+                            GroupedContext(percent: contextPercent, text: contextText)
+                        }
+                        attention
+                    }
+                }
+                .buttonStyle(.plain)
+                .layoutPriority(2)
+                .accessibilityHidden(true)
+            }
 
             if isHovered, !isCompact {
                 if let onMarkHandled, session.state != .idle {
@@ -384,6 +414,25 @@ private struct GroupedSessionRow: View {
         }
     }
 
+    private var showsTrailing: Bool {
+        attentionIsVisible || (!isCompact && (contextPercent != nil || contextText != nil))
+    }
+
+    private var attentionIsVisible: Bool {
+        session.needsAction || session.state == .completed
+    }
+
+    /// Hook-reported shells, plus a shell output file that is still being written.
+    private var shellTaskIDs: [String] {
+        guard session.id.providerID == .claude else { return [] }
+        let live = ShellOutputFile.recentTaskIDs(
+            sessionID: session.id.externalSessionID,
+            workingDirectory: session.workingDirectory,
+            now: now
+        )
+        return Array(session.shellTaskIDs.union(live)).sorted()
+    }
+
     private var accessibilityLabel: String {
         var parts = [session.projectName, session.id.providerID.displayName, session.state.displayName]
         if let contextPercent {
@@ -392,9 +441,63 @@ private struct GroupedSessionRow: View {
             parts.append(contextText)
         }
         if session.backgroundTaskCount > 0 {
-            parts.append("\(session.backgroundTaskCount) background tasks")
+            parts.append(BackgroundTaskBadge.tip(count: session.backgroundTaskCount))
+        }
+        if !shellTaskIDs.isEmpty {
+            parts.append(ShellTaskButton.tip(count: shellTaskIDs.count))
         }
         return parts.joined(separator: ", ")
+    }
+}
+
+/// A background shell Claude is still running. The click follows its output in Terminal.
+private struct ShellTaskButton: View {
+    let count: Int
+    let action: () -> Void
+
+    @Environment(\.widgetScale) private var scale
+    @Environment(\.accessibilityReduceMotion) private var reduceMotion
+
+    static func tip(count: Int) -> String {
+        count == 1 ? "1 shell" : "\(count) shells"
+    }
+
+    var body: some View {
+        Button(action: action) {
+            Image(systemName: "terminal")
+                .font(.system(size: 11 * scale, weight: .medium))
+                .foregroundStyle(.secondary)
+                .symbolEffect(.pulse, options: .repeating.speed(0.55), isActive: !reduceMotion)
+                .frame(width: 18 * scale, height: 18 * scale)
+                .contentShape(Rectangle())
+        }
+        .buttonStyle(.plain)
+        .modifier(HoverTip(text: Self.tip(count: count)))
+        .accessibilityLabel(Self.tip(count: count))
+        .accessibilityHint("Opens the shell output in Terminal")
+    }
+}
+
+/// A count of background skills still running. The words are on the tooltip, so the title keeps the line.
+private struct BackgroundTaskBadge: View {
+    let count: Int
+
+    @Environment(\.widgetScale) private var scale
+
+    static func tip(count: Int) -> String {
+        count == 1 ? "1 background task" : "\(count) background tasks"
+    }
+
+    var body: some View {
+        Text("\(count)")
+            .font(.system(size: 10 * scale, weight: .semibold).monospacedDigit())
+            .foregroundStyle(.secondary)
+            .padding(.horizontal, 5 * scale)
+            .padding(.vertical, 1 * scale)
+            .frame(minWidth: 16 * scale)
+            .background(Color.primary.opacity(0.12), in: Capsule())
+            .modifier(HoverTip(text: Self.tip(count: count)))
+            .accessibilityLabel(Self.tip(count: count))
     }
 }
 
@@ -426,8 +529,6 @@ private struct ContextRing: View {
 
     @Environment(\.widgetScale) private var scale
     @Environment(\.accessibilityReduceMotion) private var reduceMotion
-    @State private var showsTip = false
-    @State private var hoverTask: Task<Void, Never>?
 
     static func tip(for percent: Double) -> String {
         "\(Int(percent.rounded()))% context"
@@ -447,60 +548,75 @@ private struct ContextRing: View {
         .frame(width: 12 * scale, height: 12 * scale)
         .frame(width: 18 * scale, height: 18 * scale)
         .contentShape(Rectangle())
-        .background(RingHoverProbe { hovering in
-            hoverTask?.cancel()
-            if hovering {
-                hoverTask = Task {
-                    try? await Task.sleep(for: .milliseconds(300))
-                    guard !Task.isCancelled else { return }
-                    showsTip = true
-                }
-            } else {
-                showsTip = false
-            }
-        })
-        .overlay(alignment: .topTrailing) {
-            if showsTip {
-                Text(Self.tip(for: percent))
-                    .font(.system(size: 11 * scale))
-                    .padding(.horizontal, 8 * scale)
-                    .padding(.vertical, 4 * scale)
-                    .background(.regularMaterial, in: RoundedRectangle(cornerRadius: 6 * scale, style: .continuous))
-                    .overlay {
-                        RoundedRectangle(cornerRadius: 6 * scale, style: .continuous)
-                            .strokeBorder(.white.opacity(0.16))
-                    }
-                    .shadow(color: .black.opacity(0.28), radius: 6 * scale, y: 2 * scale)
-                    .fixedSize()
-                    .offset(y: -24 * scale)
-                    .allowsHitTesting(false)
-                    .transition(.opacity)
-            }
-        }
-        .animation(reduceMotion ? nil : .easeOut(duration: 0.12), value: showsTip)
+        .modifier(HoverTip(text: Self.tip(for: percent)))
         .animation(reduceMotion ? nil : .easeInOut(duration: 0.25), value: fraction)
-        .zIndex(showsTip ? 1 : 0)
         .accessibilityLabel(Self.tip(for: percent))
-        .onDisappear { hoverTask?.cancel() }
+    }
+}
+
+/// The floating label used by the context ring and the background-task badge.
+private struct HoverTip: ViewModifier {
+    let text: String
+
+    @Environment(\.widgetScale) private var scale
+    @Environment(\.accessibilityReduceMotion) private var reduceMotion
+    @State private var showsTip = false
+    @State private var hoverTask: Task<Void, Never>?
+
+    func body(content: Content) -> some View {
+        content
+            .background(HoverProbe { hovering in
+                hoverTask?.cancel()
+                if hovering {
+                    hoverTask = Task {
+                        try? await Task.sleep(for: .milliseconds(300))
+                        guard !Task.isCancelled else { return }
+                        showsTip = true
+                    }
+                } else {
+                    showsTip = false
+                }
+            })
+            .overlay(alignment: .topTrailing) {
+                if showsTip {
+                    Text(text)
+                        .font(.system(size: 11 * scale))
+                        .padding(.horizontal, 8 * scale)
+                        .padding(.vertical, 4 * scale)
+                        .background(.regularMaterial, in: RoundedRectangle(cornerRadius: 6 * scale, style: .continuous))
+                        .overlay {
+                            RoundedRectangle(cornerRadius: 6 * scale, style: .continuous)
+                                .strokeBorder(.white.opacity(0.16))
+                        }
+                        .shadow(color: .black.opacity(0.28), radius: 6 * scale, y: 2 * scale)
+                        .fixedSize()
+                        .offset(y: -24 * scale)
+                        .allowsHitTesting(false)
+                        .transition(.opacity)
+                }
+            }
+            .animation(reduceMotion ? nil : .easeOut(duration: 0.12), value: showsTip)
+            .zIndex(showsTip ? 1 : 0)
+            .onDisappear { hoverTask?.cancel() }
     }
 }
 
 /// Hover tracking that still fires while the floating panel is not the active app.
-private struct RingHoverProbe: NSViewRepresentable {
+private struct HoverProbe: NSViewRepresentable {
     var onHover: (Bool) -> Void
 
-    func makeNSView(context: Context) -> RingHoverView {
-        let view = RingHoverView()
+    func makeNSView(context: Context) -> HoverProbeView {
+        let view = HoverProbeView()
         view.onHover = onHover
         return view
     }
 
-    func updateNSView(_ view: RingHoverView, context: Context) {
+    func updateNSView(_ view: HoverProbeView, context: Context) {
         view.onHover = onHover
     }
 }
 
-private final class RingHoverView: NSView {
+private final class HoverProbeView: NSView {
     var onHover: (Bool) -> Void = { _ in }
 
     override func updateTrackingAreas() {

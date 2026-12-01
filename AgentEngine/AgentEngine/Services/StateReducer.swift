@@ -45,6 +45,7 @@ struct StateReducer {
             session.lastStartedToolID = event.toolUseID
         case .sessionStarted:
             session.backgroundAgentIDs = []
+            session.shellTaskIDs = []
             session.mainTurnFinished = false
             session.state = .idle
         case .workStarted, .progress:
@@ -66,6 +67,7 @@ struct StateReducer {
             session.waitingSince = nil
         case .backgroundStopped:
             if let id = event.agentID { session.backgroundAgentIDs.remove(id) }
+            replaceShells(&session, with: event.shellTaskIDs)
             settleFinishedTurn(&session, at: event.timestamp)
         case .agentIdle:
             guard session.backgroundAgentIDs.isEmpty else { break }
@@ -78,6 +80,7 @@ struct StateReducer {
             session.waitingSince = event.timestamp
         case .turnCompleted:
             session.mainTurnFinished = true
+            replaceShells(&session, with: event.shellTaskIDs)
             settleFinishedTurn(&session, at: event.timestamp)
         case .approvalRequired:
             session.approvalToolID = session.lastStartedToolID
@@ -102,6 +105,11 @@ struct StateReducer {
         }
         
         return session
+    }
+
+    /// A Stop hook's shell list replaces the previous one. Other events leave the shells alone.
+    private func replaceShells(_ session: inout AgentSession, with ids: [String]?) {
+        if let ids { session.shellTaskIDs = Set(ids) }
     }
 
     /// Done is withheld while a background skill is still running. A request that needs the user stays as it is.
