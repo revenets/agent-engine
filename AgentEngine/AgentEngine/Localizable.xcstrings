@@ -157,6 +157,12 @@
         "uk" : { "stringUnit" : { "state" : "translated", "value" : "Не підключено" } }
       }
     },
+    "Alert volume" : {
+      "localizations" : {
+        "de" : { "stringUnit" : { "state" : "translated", "value" : "Lautstärke der Hinweistöne" } },
+        "uk" : { "stringUnit" : { "state" : "translated", "value" : "Гучність звукових сповіщень" } }
+      }
+    },
     "Play sounds when an agent finishes, needs you or fails" : {
       "localizations" : {
         "de" : { "stringUnit" : { "state" : "translated", "value" : "Ton abspielen, wenn ein Agent fertig ist, dich braucht oder fehlschlägt" } },

@@ -13,6 +13,7 @@ import SwiftUI
 struct SettingsView: View {
     @AppStorage(SessionWidgetController.alwaysOnTopKey) private var alwaysOnTop = false
     @AppStorage(AlertSoundPlayer.enabledKey) private var soundsEnabled = true
+    @AppStorage(AlertSoundPlayer.volumeKey) private var soundVolume = AlertSoundPlayer.defaultVolume
     @AppStorage(SessionWidgetController.collapsesAutomaticallyKey) private var collapsesAutomatically = false
     @AppStorage(AppLanguage.storageKey) private var languageCode = AppLanguage.system.rawValue
     @AppStorage(CodexRateLimits.executablePathKey) private var codexExecutablePath = ""
@@ -56,6 +57,17 @@ struct SettingsView: View {
                     }
                 }
                 Toggle(language.string("Play sounds when an agent finishes, needs you or fails"), isOn: $soundsEnabled)
+                if soundsEnabled {
+                    HStack {
+                        Slider(value: $soundVolume, in: 0...1, step: 0.01) {
+                            Text(verbatim: language.string("Alert volume"))
+                        }
+                        Text(soundVolume, format: .percent.precision(.fractionLength(0)))
+                            .monospacedDigit()
+                            .foregroundStyle(.secondary)
+                            .accessibilityHidden(true)
+                    }
+                }
                 LabeledContent(language.string("Agent list position and size")) {
                     Button(language.string("Reset")) {
                         NotificationCenter.default.post(name: SessionWidgetController.resetPositionNotification, object: nil)
