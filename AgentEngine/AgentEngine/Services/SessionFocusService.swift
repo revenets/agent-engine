@@ -2,6 +2,8 @@ import AppKit
 
 @MainActor
 struct SessionFocusService {
+    private static var focusTask: Task<Void, Never>?
+
     /// Event payloads are untrusted, so only these bundle IDs are ever activated.
     static let supportedApplications: Set<String> = [
         "com.apple.Terminal",
@@ -24,6 +26,17 @@ struct SessionFocusService {
     }
 
     func focus(_ session: AgentSession) {
+        let previousFocus = Self.focusTask
+        previousFocus?.cancel()
+        Self.focusTask = Task {
+            // An Apple event already executing can't be cancelled. Let it finish before the next request.
+            await previousFocus?.value
+            guard !Task.isCancelled else { return }
+            await performFocus(session)
+        }
+    }
+
+    private func performFocus(_ session: AgentSession) async {
         if session.isClaudeBackground == true {
             if let directory = session.workingDirectory {
                 NSWorkspace.shared.open(URL(fileURLWithPath: directory, isDirectory: true))
@@ -40,13 +53,16 @@ struct SessionFocusService {
            Self.supportedApplications.contains(bundleID) {
             if let tty = located.terminalContext?.tty,
                TerminalTabFocus.supportedApplications.contains(bundleID),
-               !NSRunningApplication.runningApplications(withBundleIdentifier: bundleID).isEmpty {
-                // Terminal ignores window reordering while it's in the background, so bring it forward first.
-                Task {
-                    activate(bundleID: bundleID)
-                    await waitUntilFrontmost(bundleID: bundleID)
-                    _ = await TerminalTabFocus.focus(bundleID: bundleID, tty: tty)
-                }
+               let terminal = NSRunningApplication.runningApplications(withBundleIdentifier: bundleID).first {
+                let isAppleTerminal = bundleID == "com.apple.Terminal"
+                let windowID = isAppleTerminal ? await TerminalTabFocus.terminalWindowID(tty: tty) : nil
+                guard !Task.isCancelled, !terminal.isTerminated else { return }
+                activate(terminal)
+                if isAppleTerminal, windowID == nil { return }
+                await waitForTerminal(terminal, windowID: windowID)
+                guard !Task.isCancelled, terminalIsReady(terminal, windowID: windowID) else { return }
+                await TerminalTabFocus.focus(bundleID: bundleID, tty: tty, processID: terminal.processIdentifier,
+                                             windowID: windowID)
                 return
             }
             if activate(bundleID: bundleID) { return }
@@ -66,21 +82,36 @@ struct SessionFocusService {
                                                   workingDirectory: session.workingDirectory)
     }
 
-    private func waitUntilFrontmost(bundleID: String, timeout: Duration = .seconds(1)) async {
-        let deadline = ContinuousClock.now + timeout
-        while NSWorkspace.shared.frontmostApplication?.bundleIdentifier != bundleID, ContinuousClock.now < deadline {
+    private func waitForTerminal(_ terminal: NSRunningApplication, windowID: CGWindowID?) async {
+        let deadline = ContinuousClock.now + .seconds(2)
+        while !Task.isCancelled, !terminal.isTerminated, ContinuousClock.now < deadline,
+              !terminalIsReady(terminal, windowID: windowID) {
             try? await Task.sleep(for: .milliseconds(50))
         }
     }
 
-    /// Reopens the app like a Dock click: unlike `NSRunningApplication.activate()`, this unhides it,
-    /// restores minimized windows and isn't refused while Agent Engine itself is inactive.
+    private func terminalIsReady(_ terminal: NSRunningApplication, windowID: CGWindowID?) -> Bool {
+        guard NSWorkspace.shared.frontmostApplication?.processIdentifier == terminal.processIdentifier else { return false }
+        guard let windowID else { return true }
+        return TerminalTabFocus.isOnScreen(windowID: windowID, processID: terminal.processIdentifier)
+    }
+
+    private func activate(_ running: NSRunningApplication) {
+        if running.isHidden { running.unhide() }
+        if !running.isActive {
+            NSApp.yieldActivation(to: running)
+            running.activate()
+        }
+    }
+
+    /// Activate a running app in place. Reopening an app can bring its windows to the caller's Space.
     @discardableResult
     private func activate(bundleID: String) -> Bool {
-        let running = NSRunningApplication.runningApplications(withBundleIdentifier: bundleID).first
-        running?.unhide()
-        guard let url = running?.bundleURL ?? NSWorkspace.shared.urlForApplication(withBundleIdentifier: bundleID)
-        else { return running?.activate() ?? false }
+        if let running = NSRunningApplication.runningApplications(withBundleIdentifier: bundleID).first {
+            activate(running)
+            return true
+        }
+        guard let url = NSWorkspace.shared.urlForApplication(withBundleIdentifier: bundleID) else { return false }
         NSWorkspace.shared.openApplication(at: url, configuration: NSWorkspace.OpenConfiguration())
         return true
     }

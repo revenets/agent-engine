@@ -234,11 +234,21 @@ final class HookEventMapperTests: XCTestCase {
     }
 
     func testTabFocusScriptOnlyAcceptsPlainTTYPaths() {
-        XCTAssertNotNil(TerminalTabFocus.script(bundleID: "com.apple.Terminal", tty: "/dev/ttys004"))
+        XCTAssertNotNil(TerminalTabFocus.script(bundleID: "com.apple.Terminal", tty: "/dev/ttys004", windowID: 123))
         XCTAssertNotNil(TerminalTabFocus.script(bundleID: "com.googlecode.iterm2", tty: "/dev/ttys12"))
-        XCTAssertNil(TerminalTabFocus.script(bundleID: "com.apple.Terminal", tty: "/dev/ttys"))
-        XCTAssertNil(TerminalTabFocus.script(bundleID: "com.apple.Terminal", tty: "/dev/ttys1\" then do shell script \"x"))
+        XCTAssertNil(TerminalTabFocus.script(bundleID: "com.apple.Terminal", tty: "/dev/ttys", windowID: 123))
+        XCTAssertNil(TerminalTabFocus.script(bundleID: "com.apple.Terminal", tty: "/dev/ttys1\" then do shell script \"x", windowID: 123))
         XCTAssertNil(TerminalTabFocus.script(bundleID: "dev.warp.Warp-Stable", tty: "/dev/ttys004"))
+    }
+
+    func testTerminalTabFocusRequiresTheObservedWindow() throws {
+        XCTAssertNil(TerminalTabFocus.script(bundleID: "com.apple.Terminal", tty: "/dev/ttys004"))
+        let script = try XCTUnwrap(TerminalTabFocus.script(bundleID: "com.apple.Terminal", tty: "/dev/ttys004", windowID: 123))
+        XCTAssertTrue(script.contains("{window id 123}"))
+        XCTAssertTrue(script.contains("if not frontmost of w then set frontmost of w to true"))
+        XCTAssertTrue(script.contains("if not selected of t then set selected of t to true"))
+        XCTAssertFalse(script.contains("set index"))
+        XCTAssertFalse(script.contains("activate"))
     }
 
     func testDetectsTerminalOnlyForMappedHooks() {
