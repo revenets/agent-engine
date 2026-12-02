@@ -90,13 +90,24 @@ struct SessionFocusService {
             activate(terminal)
             return
         }
+        let processID = terminal.processIdentifier
+        let anchor = TerminalTabFocus.visibleWindow(ofTab: windowID, processID: processID) ?? windowID
+        let anchorIsOnScreen = { TerminalTabFocus.isOnScreen(windowID: anchor, processID: processID) }
+
+        // Go to the desktop that holds the tab group before touching the tab. A hidden tab has no desktop
+        // of its own, so selecting it from another desktop would pull the whole group over.
+        if !anchorIsOnScreen() {
+            guard await TerminalTabFocus.front(windowID: anchor), !Task.isCancelled else { return }
+            // The anchor is now Terminal's front window, so activating the app switches to its desktop.
+            // Bringing an already-front window forward does not switch on its own.
+            activate(terminal)
+            await waitForTerminal(terminal, until: anchorIsOnScreen)
+            guard !Task.isCancelled, !terminal.isTerminated, anchorIsOnScreen() else { return }
+        }
+
         guard await TerminalTabFocus.focus(bundleID: "com.apple.Terminal", tty: tty, windowID: windowID),
               !Task.isCancelled else { return }
-        // Terminal's window-focus command switches to the destination Space. Activate the app only
-        // once that exact window appears, so macOS doesn't choose a different Terminal window.
-        let windowIsOnScreen = {
-            TerminalTabFocus.isOnScreen(windowID: windowID, processID: terminal.processIdentifier)
-        }
+        let windowIsOnScreen = { TerminalTabFocus.isOnScreen(windowID: windowID, processID: processID) }
         await waitForTerminal(terminal, until: windowIsOnScreen)
         guard !Task.isCancelled, !terminal.isTerminated, windowIsOnScreen() else { return }
         activate(terminal)

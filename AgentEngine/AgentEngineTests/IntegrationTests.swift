@@ -241,6 +241,21 @@ final class HookEventMapperTests: XCTestCase {
         XCTAssertNil(TerminalTabFocus.script(bundleID: "dev.warp.Warp-Stable", tty: "/dev/ttys004"))
     }
 
+    func testHiddenTerminalTabIsReachedThroughItsVisibleTab() {
+        let frame = CGRect(x: 0, y: 33, width: 867, height: 953)
+        let windows: [TerminalTabFocus.WindowFrame] = [
+            .init(id: 1, frame: frame, hasSpace: true),
+            .init(id: 2, frame: frame, hasSpace: false),
+            .init(id: 3, frame: CGRect(x: 650, y: 430, width: 260, height: 282), hasSpace: true),
+        ]
+        XCTAssertEqual(TerminalTabFocus.visibleWindow(ofTab: 2, among: windows), 1)
+        XCTAssertEqual(TerminalTabFocus.visibleWindow(ofTab: 1, among: windows), 1)
+        XCTAssertNil(TerminalTabFocus.visibleWindow(ofTab: 9, among: windows))
+
+        let twoGroupsAlike = windows + [.init(id: 4, frame: frame, hasSpace: true)]
+        XCTAssertNil(TerminalTabFocus.visibleWindow(ofTab: 2, among: twoGroupsAlike))
+    }
+
     func testTerminalTabFocusRequiresTheObservedWindow() throws {
         XCTAssertNil(TerminalTabFocus.script(bundleID: "com.apple.Terminal", tty: "/dev/ttys004"))
         let script = try XCTUnwrap(TerminalTabFocus.script(bundleID: "com.apple.Terminal", tty: "/dev/ttys004", windowID: 123))
