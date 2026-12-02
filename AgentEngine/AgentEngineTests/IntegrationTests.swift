@@ -771,6 +771,29 @@ final class SessionExpiryTests: XCTestCase {
 
 @MainActor
 final class UsageTests: XCTestCase {
+    func testClaudeTranscriptFallbackUsesLatestMainAssistantModel() {
+        let tail = Data("""
+        {"type":"assistant","message":{"model":"truncated-prefix"}}
+        {"type":"assistant","message":{"model":"older-model"}}
+        {"type":"assistant","message":{"model":"claude-opus-5-5","content":"ignored"}}
+        {"type":"assistant","isSidechain":true,"message":{"model":"subagent-model"}}
+        {"type":"user","message":{"model":"ignored"}}
+        {"type":"assistant","message":{"model":
+        """.utf8)
+        XCTAssertEqual(ClaudeSessionMetadata.snapshot(in: tail, startsAtBeginning: false).model, "claude-opus-5-5")
+    }
+
+    func testClaudeInterruptionSurvivesInternalSummaryUntilNextPrompt() {
+        let interrupted = """
+        {"type":"assistant","message":{"model":"claude-opus-5-5"}}
+        {"type":"user","interruptedMessageId":"previous-message"}
+        {"type":"system","subtype":"away_summary"}
+        """
+        XCTAssertTrue(ClaudeSessionMetadata.snapshot(in: Data(interrupted.utf8), startsAtBeginning: true).isInterrupted)
+        let resumed = interrupted + "\n" + #"{"type":"user","message":{}}"#
+        XCTAssertFalse(ClaudeSessionMetadata.snapshot(in: Data(resumed.utf8), startsAtBeginning: true).isInterrupted)
+    }
+
     func testReadsClaudeStatusLineNumbersOnly() throws {
         let payload: [String: Any] = [
             "session_id": "s1",
@@ -819,6 +842,19 @@ final class UsageTests: XCTestCase {
 
     func testStatusLineWithoutNumbersReportsNothing() {
         XCTAssertNil(UsageReport.fromClaudeStatusLine(["session_id": "s1", "context_window": ["used_percentage": NSNull()]]))
+    }
+
+    func testClaudeStatusLineReportsEachSessionsModelWithoutUsageNumbers() throws {
+        let first = try XCTUnwrap(UsageReport.fromClaudeStatusLine([
+            "session_id": "s1", "model": ["id": "claude-sonnet-4-6", "display_name": "Sonnet"],
+        ]))
+        let second = try XCTUnwrap(UsageReport.fromClaudeStatusLine([
+            "session_id": "s2", "model": ["id": "claude-opus-4-6", "display_name": "Opus"],
+        ]))
+        XCTAssertNotEqual(first.key, second.key)
+        XCTAssertEqual(first.model, "claude-sonnet-4-6")
+        XCTAssertEqual(second.model, "claude-opus-4-6")
+        XCTAssertEqual(StatusLineCommand.summary(of: first), "")
     }
 
     func testExhaustedFiveHourWindowCountsDownToItsReset() {

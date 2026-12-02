@@ -11,7 +11,7 @@ import ServiceManagement
 import SwiftUI
 
 struct SettingsView: View {
-    @AppStorage(SessionWidgetController.visibilityKey) private var widgetVisible = true
+    @AppStorage(SessionWidgetController.alwaysOnTopKey) private var alwaysOnTop = false
     @AppStorage(AlertSoundPlayer.enabledKey) private var soundsEnabled = true
     @AppStorage(SessionWidgetController.collapsesAutomaticallyKey) private var collapsesAutomatically = false
     @AppStorage(AppLanguage.storageKey) private var languageCode = AppLanguage.system.rawValue
@@ -41,9 +41,20 @@ struct SettingsView: View {
                 if let launchAtLoginError {
                     Text(verbatim: launchAtLoginError).font(.caption).foregroundStyle(.red)
                 }
-                Toggle(language.string("Show floating agent list"), isOn: $widgetVisible)
-                Toggle(language.string("Collapse the agent list automatically"), isOn: $collapsesAutomatically)
-                    .help(Text(verbatim: language.string("Keeps the list collapsed to the name and status, and expands it while the pointer is over it.")))
+                Toggle(isOn: $alwaysOnTop) {
+                    VStack(alignment: .leading, spacing: 3) {
+                        Text(verbatim: language.string("Keep the agent widget above other windows"))
+                        Text(verbatim: language.string("When off, the widget comes to the front for 5 seconds when an agent changes status."))
+                            .font(.caption).foregroundStyle(.secondary)
+                    }
+                }
+                Toggle(isOn: $collapsesAutomatically) {
+                    VStack(alignment: .leading, spacing: 3) {
+                        Text(verbatim: language.string("Keep the agent list compact"))
+                        Text(verbatim: language.string("Keeps all agents visible. Hover to see usage details for up to 10 seconds."))
+                            .font(.caption).foregroundStyle(.secondary)
+                    }
+                }
                 Toggle(language.string("Play sounds when an agent finishes, needs you or fails"), isOn: $soundsEnabled)
                 LabeledContent(language.string("Agent list position and size")) {
                     Button(language.string("Reset")) {

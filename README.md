@@ -28,7 +28,7 @@ The shell icon includes background shells from the interactive session and its f
 - The app installs **hooks** into the agents' own config (`~/.claude/settings.json`, `~/.codex/hooks.json`). On each agent event the hook runs the app's binary (`AgentEngine hook <provider>`), which drops a small JSON file into `~/Library/Application Support/Agent Engine/inbox`. The running app watches that folder.
 - For Claude Code it also installs a **status line** command (only if you don't have one already) to read context and plan usage.
 - Hooks never print anything and always exit successfully, so they can't disturb an agent.
-- **Privacy:** only numbers and a few allow-listed fields (event type, session ID, project folder, terminal) are stored. Prompts, responses and transcripts are never read or saved.
+- **Privacy:** Agent Engine stores usage numbers and allow-listed metadata such as model IDs, event types, session IDs, project folders, and terminal information. It checks the end of a Claude Code session's local transcript for model IDs and interruption metadata. It does not extract or save prompt or response text.
 
 ## Requirements
 

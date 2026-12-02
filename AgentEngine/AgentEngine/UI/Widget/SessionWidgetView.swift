@@ -244,6 +244,7 @@ struct SessionListView: View {
                     onSelect: onSelect,
                     handledAction: handledAction(for:),
                     removeAction: removeAction(for:),
+                    model: usage.model(for:),
                     contextPercent: { usage.contextPercent(for: $0) },
                     contextText: { usage.contextText(for: $0) }
                 )
@@ -275,6 +276,7 @@ private struct ProviderSessionGroup: View {
     let onSelect: (AgentSession) -> Void
     let handledAction: (AgentSession) -> (() -> Void)?
     let removeAction: (AgentSession) -> (() -> Void)?
+    let model: (SessionKey) -> String?
     let contextPercent: (SessionKey) -> Double?
     let contextText: (SessionKey) -> String?
 
@@ -289,6 +291,7 @@ private struct ProviderSessionGroup: View {
                 GroupedSessionRow(
                     session: session,
                     now: now,
+                    model: model(session.id),
                     contextPercent: contextPercent(session.id),
                     contextText: contextText(session.id),
                     isCompact: isCompact,
@@ -346,6 +349,7 @@ private struct ProviderSessionGroup: View {
 private struct GroupedSessionRow: View {
     let session: AgentSession
     var now: Date
+    var model: String?
     var contextPercent: Double?
     var contextText: String?
     var isCompact: Bool
@@ -360,20 +364,14 @@ private struct GroupedSessionRow: View {
         let shellOutputs = ShellOutputFile.visibleOutputs(for: session, now: now)
         HStack(spacing: 6 * scale) {
             Button(action: action) {
-                HStack(spacing: 6 * scale) {
-                    Text(session.projectName)
-                        .font(.system(size: 12 * scale, weight: .semibold))
-                        .lineLimit(1)
-                        .layoutPriority(1)
-                    Text(session.displayState.displayName)
-                        .font(.system(size: 11 * scale))
-                        .foregroundStyle(.secondary)
-                        .lineLimit(1)
-                        .layoutPriority(0)
-                    Spacer(minLength: 6 * scale)
-                    if session.backgroundTaskCount > 0 {
-                        BackgroundTaskBadge(count: session.backgroundTaskCount, tooltip: BackgroundTaskBadge.tip(for: session))
-                            .layoutPriority(2)
+                VStack(alignment: .leading, spacing: 2 * scale) {
+                    sessionHeadline
+                    if let model {
+                        Text(verbatim: model)
+                            .font(.system(size: 10 * scale))
+                            .foregroundStyle(.secondary)
+                            .lineLimit(1)
+                            .help(model)
                     }
                 }
                 .padding(.leading, 30 * scale)
@@ -421,6 +419,25 @@ private struct GroupedSessionRow: View {
         .onHover { isHovered = $0 }
     }
 
+    private var sessionHeadline: some View {
+        HStack(spacing: 6 * scale) {
+            Text(session.projectName)
+                .font(.system(size: 12 * scale, weight: .semibold))
+                .lineLimit(1)
+                .layoutPriority(1)
+            Text(session.displayState.displayName)
+                .font(.system(size: 11 * scale))
+                .foregroundStyle(.secondary)
+                .lineLimit(1)
+                .layoutPriority(0)
+            Spacer(minLength: 6 * scale)
+            if session.backgroundTaskCount > 0 {
+                BackgroundTaskBadge(count: session.backgroundTaskCount, tooltip: BackgroundTaskBadge.tip(for: session))
+                    .layoutPriority(2)
+            }
+        }
+    }
+
     @ViewBuilder private var attention: some View {
         if session.needsAction {
             AttentionDot(color: session.state == .failed ? .red : .orange,
@@ -440,6 +457,7 @@ private struct GroupedSessionRow: View {
 
     private func accessibilityLabel(shellCount: Int) -> String {
         var parts = [session.projectName, session.id.providerID.displayName, session.displayState.displayName]
+        if let model { parts.append(model) }
         if let contextPercent {
             parts.append(ContextRing.tip(for: contextPercent))
         } else if let contextText {

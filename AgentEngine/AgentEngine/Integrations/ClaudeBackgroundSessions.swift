@@ -1,5 +1,58 @@
 import Foundation
 
+nonisolated enum ClaudeSessionMetadata {
+    private static let tailSize: UInt64 = 512 * 1024
+
+    private struct Entry: Decodable {
+        struct Message: Decodable { let model: String? }
+        let type: String
+        let isSidechain: Bool?
+        let interruptedMessageId: String?
+        let message: Message?
+    }
+
+    struct Snapshot: Sendable {
+        var model: String?
+        var isInterrupted = false
+    }
+
+    static func read(sessionID: String, workingDirectory: String) -> Snapshot? {
+        guard UUID(uuidString: sessionID) != nil, workingDirectory.hasPrefix("/") else { return nil }
+        let project = workingDirectory.replacingOccurrences(of: "[^a-zA-Z0-9]", with: "-", options: .regularExpression)
+        let file = ClaudeBackgroundSessions.defaultDirectory.deletingLastPathComponent()
+            .appendingPathComponent("projects").appendingPathComponent(project)
+            .appendingPathComponent(sessionID + ".jsonl")
+        guard (try? file.resourceValues(forKeys: [.isRegularFileKey]).isRegularFile) == true,
+              let handle = try? FileHandle(forReadingFrom: file) else { return nil }
+        defer { try? handle.close() }
+        guard let size = try? handle.seekToEnd() else { return nil }
+        let offset = size > tailSize ? size - tailSize : 0
+        guard (try? handle.seek(toOffset: offset)) != nil,
+              let data = try? handle.read(upToCount: Int(tailSize)) else { return nil }
+        return snapshot(in: data, startsAtBeginning: offset == 0)
+    }
+
+    static func snapshot(in data: Data, startsAtBeginning: Bool) -> Snapshot {
+        let lines = data.split(separator: 0x0a)
+        let decoder = JSONDecoder()
+        var snapshot = Snapshot()
+        var foundLatestMessage = false
+        for line in lines.dropFirst(startsAtBeginning ? 0 : 1).reversed() {
+            guard let entry = try? decoder.decode(Entry.self, from: Data(line)),
+                  entry.isSidechain != true, entry.type == "user" || entry.type == "assistant" else { continue }
+            if !foundLatestMessage {
+                snapshot.isInterrupted = entry.type == "user" && entry.interruptedMessageId != nil
+                foundLatestMessage = true
+            }
+            if entry.type == "assistant", let model = entry.message?.model.flatMap(UsageReport.modelSlug) {
+                snapshot.model = model
+                break
+            }
+        }
+        return snapshot
+    }
+}
+
 /// Claude's local session registry reports activity before the first tool hook of a turn.
 nonisolated enum ClaudeBackgroundSessions {
     struct Report: Equatable, Sendable {

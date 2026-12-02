@@ -1,6 +1,6 @@
 import Foundation
 
-/// Token usage reported by an agent for one session. Only numbers are stored, never content.
+/// Usage numbers and model metadata reported by an agent for one session.
 nonisolated struct SessionUsage: Codable, Equatable, Sendable {
     struct Window: Codable, Equatable, Sendable {
         var usedPercent: Double
@@ -13,7 +13,7 @@ nonisolated struct SessionUsage: Codable, Equatable, Sendable {
     var contextPercent: Double?
     /// Tokens in context, for agents that report counts but not the window size.
     var contextTokens: Int?
-    /// Codex model slug for this report. Each session keeps the window of the model that produced its token count.
+    /// Model identifier reported by this session. Codex also uses it to resolve the context window.
     var model: String? = nil
     /// Account-wide plan limits; the same for every session of a provider.
     var fiveHour: Window?

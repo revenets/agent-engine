@@ -98,6 +98,16 @@ final class SessionStore: ObservableObject {
     func updateClaudeBackgroundSessions(_ reports: [ClaudeBackgroundSessions.Report]) {
         if reports != claudeBackgroundSessions { claudeBackgroundSessions = reports }
     }
+
+    func reconcileClaudeInterruption(_ snapshot: AgentSession) {
+        guard var session = sessions[snapshot.id], session.id.providerID == .claude,
+              session.state == .running, session.lastEventID == snapshot.lastEventID,
+              session.updatedAt == snapshot.updatedAt, !session.mainTurnFinished,
+              session.backgroundAgentIDs.isEmpty else { return }
+        session.state = .idle
+        session.lastStartedToolID = nil
+        sessions[session.id] = session
+    }
     
     func receive(_ event: AgentEvent, now: Date = .now) {
         guard event.schemaVersion == 1 else { return }

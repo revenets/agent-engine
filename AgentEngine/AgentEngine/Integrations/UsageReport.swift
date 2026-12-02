@@ -1,25 +1,27 @@
 import CoreFoundation
 import Foundation
 
-/// Extracts token usage from provider payloads. Like `HookEventMapper`, it reads numeric fields
-/// and, for Codex, the model slug. Prompts and transcripts are never read.
+/// Extracts usage numbers and model identifiers from provider payloads.
 nonisolated enum UsageReport {
     private static let modelSlugCharacters = CharacterSet(charactersIn: "ABCDEFGHIJKLMNOPQRSTUVWXYZabcdefghijklmnopqrstuvwxyz0123456789._-")
-    /// Claude Code status line input: `context_window` and, for subscribers, `rate_limits`.
+    /// Claude Code status line input: `model`, `context_window` and, for subscribers, `rate_limits`.
     static func fromClaudeStatusLine(_ payload: [String: Any]) -> SessionUsage? {
         guard let sessionID = payload["session_id"] as? String, !sessionID.isEmpty else { return nil }
         let context = payload["context_window"] as? [String: Any]
         let limits = payload["rate_limits"] as? [String: Any]
+        let model = (payload["model"] as? [String: Any])?["id"] as? String
         let usage = SessionUsage(
             providerID: .claude,
             sessionID: sessionID,
             contextPercent: percentage(context?["used_percentage"]),
             contextTokens: nil,
+            model: model.flatMap(modelSlug),
             fiveHour: window(limits?["five_hour"]),
             sevenDay: window(limits?["seven_day"]),
             fable: fableWindow(limits)
         )
-        return usage.contextPercent == nil && usage.fiveHour == nil && usage.sevenDay == nil && usage.fable == nil
+        return usage.model == nil && usage.contextPercent == nil && usage.fiveHour == nil
+            && usage.sevenDay == nil && usage.fable == nil
             ? nil : usage
     }
 
@@ -42,8 +44,8 @@ nonisolated enum UsageReport {
                             contextPercent: percent, contextTokens: tokens, model: model)
     }
 
-    /// A model slug from the hook. Free text is ignored.
-    private static func modelSlug(_ value: String) -> String? {
+    /// A model identifier from a provider payload. Free text is ignored.
+    static func modelSlug(_ value: String) -> String? {
         let slug = value.trimmingCharacters(in: .whitespacesAndNewlines)
         guard (1...64).contains(slug.count),
               slug.unicodeScalars.allSatisfy({ modelSlugCharacters.contains($0) })

@@ -71,8 +71,27 @@ final class AppServices {
             let reports = await Task.detached(priority: .utility) {
                 HookConfigurator.claude().status() == .connected ? ClaudeBackgroundSessions.read() : []
             }.value
-            self?.store.updateClaudeBackgroundSessions(reports)
-            self?.claudeBackgroundRefresh = nil
+            guard let self else { return }
+            store.updateClaudeBackgroundSessions(reports)
+            let candidates = store.sortedSessions.filter { session in
+                session.id.providerID == .claude
+                    && (session.state == .running || self.usage.sessions[session.id]?.model == nil)
+            }
+            let snapshots = await Task.detached(priority: .utility) {
+                candidates.compactMap { session -> (AgentSession, ClaudeSessionMetadata.Snapshot)? in
+                    guard let directory = session.workingDirectory,
+                          let snapshot = ClaudeSessionMetadata.read(sessionID: session.id.externalSessionID,
+                                                                   workingDirectory: directory) else { return nil }
+                    return (session, snapshot)
+                }
+            }.value
+            var models: [SessionKey: String] = [:]
+            for (session, snapshot) in snapshots {
+                models[session.id] = snapshot.model
+                if snapshot.isInterrupted { store.reconcileClaudeInterruption(session) }
+            }
+            usage.updateClaudeSessionModels(models)
+            claudeBackgroundRefresh = nil
         }
     }
 }

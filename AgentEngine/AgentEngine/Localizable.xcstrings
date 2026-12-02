@@ -61,10 +61,10 @@
         "uk" : { "stringUnit" : { "state" : "translated", "value" : "Виконуваний файл Codex для лімітів тарифу" } }
       }
     },
-    "Collapse the agent list automatically" : {
+    "Keep the agent list compact" : {
       "localizations" : {
-        "de" : { "stringUnit" : { "state" : "translated", "value" : "Agentenliste automatisch einklappen" } },
-        "uk" : { "stringUnit" : { "state" : "translated", "value" : "Автоматично згортати список агентів" } }
+        "de" : { "stringUnit" : { "state" : "translated", "value" : "Agentenliste kompakt halten" } },
+        "uk" : { "stringUnit" : { "state" : "translated", "value" : "Показувати список агентів компактно" } }
       }
     },
     "Connect" : {
@@ -133,10 +133,10 @@
         "uk" : { "stringUnit" : { "state" : "translated", "value" : "Не вдалося встановити: %1$@" } }
       }
     },
-    "Keeps the list collapsed to the name and status, and expands it while the pointer is over it." : {
+    "Keeps all agents visible. Hover to see usage details for up to 10 seconds." : {
       "localizations" : {
-        "de" : { "stringUnit" : { "state" : "translated", "value" : "Zeigt nur Name und Status und klappt die Liste auf, solange der Zeiger darüber ist." } },
-        "uk" : { "stringUnit" : { "state" : "translated", "value" : "Показує лише назву й статус і розгортає список, поки вказівник над ним." } }
+        "de" : { "stringUnit" : { "state" : "translated", "value" : "Alle Agenten bleiben sichtbar. Bewege den Zeiger über die Liste, um Nutzungsdetails bis zu 10 Sekunden lang anzuzeigen." } },
+        "uk" : { "stringUnit" : { "state" : "translated", "value" : "Усі агенти залишаються видимими. Наведіть вказівник на список, щоб побачити дані про використання на час до 10 секунд." } }
       }
     },
     "Language" : {
@@ -193,10 +193,16 @@
         "uk" : { "stringUnit" : { "state" : "translated", "value" : "Як у системі" } }
       }
     },
-    "Show floating agent list" : {
+    "Keep the agent widget above other windows" : {
       "localizations" : {
-        "de" : { "stringUnit" : { "state" : "translated", "value" : "Schwebende Agentenliste anzeigen" } },
-        "uk" : { "stringUnit" : { "state" : "translated", "value" : "Показувати плаваючий список агентів" } }
+        "de" : { "stringUnit" : { "state" : "translated", "value" : "Agenten-Widget über anderen Fenstern halten" } },
+        "uk" : { "stringUnit" : { "state" : "translated", "value" : "Тримати віджет агентів поверх інших вікон" } }
+      }
+    },
+    "When off, the widget comes to the front for 5 seconds when an agent changes status." : {
+      "localizations" : {
+        "de" : { "stringUnit" : { "state" : "translated", "value" : "Ist diese Option aus, kommt das Widget bei einer Statusänderung für 5 Sekunden in den Vordergrund." } },
+        "uk" : { "stringUnit" : { "state" : "translated", "value" : "Якщо вимкнено, віджет виходить на передній план на 5 секунд, коли змінюється стан агента." } }
       }
     },
     "This copy runs from %@. Hooks point at the app that connects them, so connect from the copy installed in /Applications." : {

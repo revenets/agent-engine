@@ -57,6 +57,16 @@ nonisolated struct UsageDirectory {
 @MainActor
 final class UsageStore: ObservableObject {
     @Published private(set) var sessions: [SessionKey: SessionUsage] = [:]
+    @Published private var claudeSessionModels: [SessionKey: String] = [:]
+
+    func updateClaudeSessionModels(_ models: [SessionKey: String]) {
+        if models != claudeSessionModels { claudeSessionModels = models }
+    }
+
+    func model(for key: SessionKey) -> String? {
+        sessions[key]?.model ?? claudeSessionModels[key]
+    }
+
     /// Account-wide plan limits per provider. Sessions report snapshots of the same windows,
     /// and a quiet session can keep writing an older percentage after another has seen more use.
     @Published private(set) var planLimits: [ProviderID: SessionUsage] = [:]

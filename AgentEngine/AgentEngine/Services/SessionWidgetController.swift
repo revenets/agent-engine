@@ -4,10 +4,12 @@ import SwiftUI
 
 @MainActor
 final class SessionWidgetController {
-    static let visibilityKey = "widget.visible"
+    static let alwaysOnTopKey = "widget.alwaysOnTop"
     static let collapsesAutomaticallyKey = "widget.collapsesAutomatically"
     static let hoverAnimationDuration: TimeInterval = 0.25
     private static let hoverCollapseDelay: Duration = .seconds(10)
+    private static let statusRevealDuration: Duration = .seconds(5)
+    private static let raisedLevel = NSWindow.Level(rawValue: Int(CGWindowLevelForKey(.dockWindow)) + 1)
     /// Keeps the list open briefly after the pointer leaves, so aiming for an edge doesn't collapse it.
     private static let hoverExitDelay: Duration = .milliseconds(400)
     static let scaleKey = "widget.scale"
@@ -27,6 +29,8 @@ final class SessionWidgetController {
     /// `anchor` is the corner opposite the dragged edges, kept fixed while the widget scales.
     private var resizeStart: (size: CGSize, scale: Double, anchor: CGPoint, edges: EdgeResizeView.Edges)?
     private var collapseTask: Task<Void, Never>?
+    private var lowerPanelTask: Task<Void, Never>?
+    private var displayedStates: [SessionKey: AgentSessionState]
     /// After the 10-second timeout the list stays collapsed until the pointer leaves and comes back.
     private var collapsedWhileHovered = false
 
@@ -37,12 +41,12 @@ final class SessionWidgetController {
 
     init(store: SessionStore, usage: UsageStore) {
         self.store = store
-        UserDefaults.standard.register(defaults: [Self.visibilityKey: true, Self.collapsesAutomaticallyKey: false])
+        displayedStates = Self.displayedStates(for: store.sortedSessions)
+        UserDefaults.standard.register(defaults: [Self.alwaysOnTopKey: false, Self.collapsesAutomaticallyKey: false])
 
         panel = NSPanel(contentRect: .zero, styleMask: [.borderless, .nonactivatingPanel],
                         backing: .buffered, defer: true)
-        // Above the Dock, so the widget stays visible when placed beside or over it.
-        panel.level = NSWindow.Level(rawValue: Int(CGWindowLevelForKey(.dockWindow)) + 1)
+        panel.level = .normal
         panel.acceptsMouseMovedEvents = true
         panel.isOpaque = false
         panel.backgroundColor = .clear
@@ -93,16 +97,14 @@ final class SessionWidgetController {
 
         store.$sessions
             .combineLatest(store.$claudeBackgroundSessions)
-            .map { sessions, background in !sessions.isEmpty || background.contains(where: \.isWorking) }
-            .removeDuplicates()
             .combineLatest(
                 center.publisher(for: UserDefaults.didChangeNotification)
-                    .map { _ in UserDefaults.standard.bool(forKey: Self.visibilityKey) }
-                    .prepend(UserDefaults.standard.bool(forKey: Self.visibilityKey))
+                    .map { _ in UserDefaults.standard.bool(forKey: Self.alwaysOnTopKey) }
+                    .prepend(UserDefaults.standard.bool(forKey: Self.alwaysOnTopKey))
                     .removeDuplicates()
             )
             .receive(on: RunLoop.main)
-            .sink { [weak self] hasSessions, isEnabled in self?.setVisible(hasSessions && isEnabled) }
+            .sink { [weak self] _, alwaysOnTop in self?.updatePanel(alwaysOnTop: alwaysOnTop) }
             .store(in: &cancellables)
     }
 
@@ -173,12 +175,46 @@ final class SessionWidgetController {
 
     // MARK: - Placement
 
-    private func setVisible(_ visible: Bool) {
-        if visible {
-            place()
-            panel.orderFrontRegardless()
-        } else {
+    private static func displayedStates(for sessions: [AgentSession]) -> [SessionKey: AgentSessionState] {
+        Dictionary(uniqueKeysWithValues: sessions.map { ($0.id, $0.displayState) })
+    }
+
+    private func updatePanel(alwaysOnTop: Bool) {
+        let states = Self.displayedStates(for: store.sortedSessions)
+        let statusChanged = states.contains { displayedStates[$0.key] != $0.value }
+        displayedStates = states
+
+        guard !states.isEmpty else {
+            lowerPanelTask?.cancel()
+            lowerPanelTask = nil
             panel.orderOut(nil)
+            panel.level = .normal
+            return
+        }
+        if alwaysOnTop {
+            lowerPanelTask?.cancel()
+            lowerPanelTask = nil
+            if !panel.isVisible || panel.level != Self.raisedLevel {
+                place()
+                panel.level = Self.raisedLevel
+                panel.orderFrontRegardless()
+            }
+        } else if statusChanged {
+            place()
+            panel.level = Self.raisedLevel
+            panel.orderFrontRegardless()
+            lowerPanelTask?.cancel()
+            lowerPanelTask = Task { [weak self] in
+                try? await Task.sleep(for: Self.statusRevealDuration)
+                guard !Task.isCancelled, let self else { return }
+                self.panel.level = .normal
+                self.panel.orderBack(nil)
+                self.lowerPanelTask = nil
+            }
+        } else if lowerPanelTask == nil, !panel.isVisible || panel.level != .normal {
+            if !panel.isVisible { place() }
+            panel.level = .normal
+            panel.orderBack(nil)
         }
     }
 
