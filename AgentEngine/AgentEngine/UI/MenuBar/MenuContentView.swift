@@ -54,7 +54,7 @@ struct MenuContentView: View {
             .keyboardShortcut("q", modifiers: .command)
         }
         .padding(6)
-        .frame(width: 400, alignment: .leading)
+        .frame(width: 340, alignment: .leading)
         .modifier(MenuPanelChrome())
     }
     

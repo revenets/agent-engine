@@ -58,14 +58,26 @@ struct SettingsView: View {
                 }
                 Toggle(language.string("Play sounds when an agent finishes, needs you or fails"), isOn: $soundsEnabled)
                 if soundsEnabled {
-                    HStack {
-                        Slider(value: $soundVolume, in: 0...1, step: 0.01) {
-                            Text(verbatim: language.string("Alert volume"))
+                    LabeledContent(language.string("Alert volume")) {
+                        HStack(spacing: 6) {
+                            Image(systemName: "speaker.fill")
+                                .accessibilityHidden(true)
+                            Group {
+                                if #available(macOS 26.0, *) {
+                                    Slider(value: $soundVolume, in: 0...1, step: 0.1, label: { EmptyView() }, tick: { value in
+                                        SliderTick(value)
+                                    })
+                                } else {
+                                    Slider(value: $soundVolume, in: 0...1, step: 0.1)
+                                }
+                            }
+                            .tint(.gray)
+                            .accessibilityLabel(language.string("Alert volume"))
+                            Image(systemName: "speaker.wave.3.fill")
+                                .accessibilityHidden(true)
                         }
-                        Text(soundVolume, format: .percent.precision(.fractionLength(0)))
-                            .monospacedDigit()
-                            .foregroundStyle(.secondary)
-                            .accessibilityHidden(true)
+                        .foregroundStyle(.secondary)
+                        .frame(width: 240)
                     }
                 }
                 LabeledContent(language.string("Agent list position and size")) {
@@ -119,7 +131,7 @@ struct SettingsView: View {
             }
         }
         .formStyle(.grouped)
-        .frame(width: 480)
+        .frame(width: 560)
         .fixedSize(horizontal: false, vertical: true)
         .background(SettingsSpaceAnchor())
         .alert(language.string("Choose an executable Codex file."), isPresented: $invalidCodexExecutable) {}
