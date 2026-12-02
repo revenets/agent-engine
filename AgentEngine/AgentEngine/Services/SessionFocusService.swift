@@ -54,15 +54,16 @@ struct SessionFocusService {
             if let tty = located.terminalContext?.tty,
                TerminalTabFocus.supportedApplications.contains(bundleID),
                let terminal = NSRunningApplication.runningApplications(withBundleIdentifier: bundleID).first {
-                let isAppleTerminal = bundleID == "com.apple.Terminal"
-                let windowID = isAppleTerminal ? await TerminalTabFocus.terminalWindowID(tty: tty) : nil
-                guard !Task.isCancelled, !terminal.isTerminated else { return }
-                activate(terminal)
-                if isAppleTerminal, windowID == nil { return }
-                await waitForTerminal(terminal, windowID: windowID)
-                guard !Task.isCancelled, terminalIsReady(terminal, windowID: windowID) else { return }
-                await TerminalTabFocus.focus(bundleID: bundleID, tty: tty, processID: terminal.processIdentifier,
-                                             windowID: windowID)
+                if bundleID == "com.apple.Terminal" {
+                    await focusAppleTerminal(terminal, tty: tty)
+                } else {
+                    activate(terminal)
+                    await waitForTerminal(terminal) {
+                        NSWorkspace.shared.frontmostApplication?.processIdentifier == terminal.processIdentifier
+                    }
+                    guard NSWorkspace.shared.frontmostApplication?.processIdentifier == terminal.processIdentifier else { return }
+                    _ = await TerminalTabFocus.focus(bundleID: bundleID, tty: tty, windowID: nil)
+                }
                 return
             }
             if activate(bundleID: bundleID) { return }
@@ -82,18 +83,30 @@ struct SessionFocusService {
                                                   workingDirectory: session.workingDirectory)
     }
 
-    private func waitForTerminal(_ terminal: NSRunningApplication, windowID: CGWindowID?) async {
-        let deadline = ContinuousClock.now + .seconds(2)
-        while !Task.isCancelled, !terminal.isTerminated, ContinuousClock.now < deadline,
-              !terminalIsReady(terminal, windowID: windowID) {
-            try? await Task.sleep(for: .milliseconds(50))
+    private func focusAppleTerminal(_ terminal: NSRunningApplication, tty: String) async {
+        let windowID = await TerminalTabFocus.terminalWindowID(tty: tty)
+        guard !Task.isCancelled, !terminal.isTerminated else { return }
+        guard let windowID else {
+            activate(terminal)
+            return
         }
+        guard await TerminalTabFocus.focus(bundleID: "com.apple.Terminal", tty: tty, windowID: windowID),
+              !Task.isCancelled else { return }
+        // Terminal's window-focus command switches to the destination Space. Activate the app only
+        // once that exact window appears, so macOS doesn't choose a different Terminal window.
+        let windowIsOnScreen = {
+            TerminalTabFocus.isOnScreen(windowID: windowID, processID: terminal.processIdentifier)
+        }
+        await waitForTerminal(terminal, until: windowIsOnScreen)
+        guard !Task.isCancelled, !terminal.isTerminated, windowIsOnScreen() else { return }
+        activate(terminal)
     }
 
-    private func terminalIsReady(_ terminal: NSRunningApplication, windowID: CGWindowID?) -> Bool {
-        guard NSWorkspace.shared.frontmostApplication?.processIdentifier == terminal.processIdentifier else { return false }
-        guard let windowID else { return true }
-        return TerminalTabFocus.isOnScreen(windowID: windowID, processID: terminal.processIdentifier)
+    private func waitForTerminal(_ terminal: NSRunningApplication, until isReady: () -> Bool) async {
+        let deadline = ContinuousClock.now + .seconds(2)
+        while !Task.isCancelled, !terminal.isTerminated, ContinuousClock.now < deadline, !isReady() {
+            try? await Task.sleep(for: .milliseconds(50))
+        }
     }
 
     private func activate(_ running: NSRunningApplication) {

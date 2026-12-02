@@ -28,15 +28,13 @@ nonisolated enum TerminalTabFocus {
         } == true
     }
 
-    /// Selects the tab after the caller has activated its application and confirmed Terminal's window is on screen.
-    static func focus(bundleID: String, tty: String, processID: Int32, windowID: CGWindowID?) async {
-        guard !Task.isCancelled, let source = script(bundleID: bundleID, tty: tty, windowID: windowID) else { return }
+    /// Selects the tab and asks its application to focus the owning window.
+    static func focus(bundleID: String, tty: String, windowID: CGWindowID?) async -> Bool {
+        guard !Task.isCancelled, let source = script(bundleID: bundleID, tty: tty, windowID: windowID) else { return false }
         let worker = Task.detached(priority: .userInitiated) {
-            guard !Task.isCancelled else { return }
-            if let windowID, !isOnScreen(windowID: windowID, processID: processID) { return }
-            _ = run(source)
+            run(source)?.booleanValue == true
         }
-        await withTaskCancellationHandler {
+        return await withTaskCancellationHandler {
             await worker.value
         } onCancel: {
             worker.cancel()
@@ -64,8 +62,9 @@ nonisolated enum TerminalTabFocus {
         case "com.apple.Terminal":
             guard let windowID else { return nil }
             return terminalScript(tty: tty, windowID: windowID, action: """
-            if not frontmost of w then set frontmost of w to true
+            if miniaturized of w then set miniaturized of w to false
             if not selected of t then set selected of t to true
+            if not frontmost of w then set frontmost of w to true
             return true
             """)
         case "com.googlecode.iterm2":
