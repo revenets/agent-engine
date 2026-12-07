@@ -15,7 +15,7 @@ struct SettingsView: View {
     @AppStorage(AlertSoundPlayer.enabledKey) private var soundsEnabled = true
     @AppStorage(AlertSoundPlayer.volumeKey) private var soundVolume = AlertSoundPlayer.defaultVolume
     @AppStorage(SessionWidgetController.collapsesAutomaticallyKey) private var collapsesAutomatically = false
-    @AppStorage(SessionWidgetController.followsActiveDisplayKey) private var followsActiveDisplay = true
+    @AppStorage(SessionWidgetController.followsActiveDisplayKey) private var followsActiveDisplay = false
     @AppStorage(AppLanguage.storageKey) private var languageCode = AppLanguage.system.rawValue
     @AppStorage(CodexRateLimits.executablePathKey) private var codexExecutablePath = ""
     @State private var launchAtLogin = SMAppService.mainApp.status == .enabled

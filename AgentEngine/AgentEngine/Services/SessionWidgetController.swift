@@ -56,7 +56,7 @@ final class SessionWidgetController {
         self.store = store
         displayedStates = Self.displayedStates(for: store.sortedSessions)
         UserDefaults.standard.register(defaults: [Self.alwaysOnTopKey: false, Self.collapsesAutomaticallyKey: false,
-                                                  Self.followsActiveDisplayKey: true])
+                                                  Self.followsActiveDisplayKey: false])
 
         panel = NSPanel(contentRect: .zero, styleMask: [.borderless, .nonactivatingPanel],
                         backing: .buffered, defer: true)
