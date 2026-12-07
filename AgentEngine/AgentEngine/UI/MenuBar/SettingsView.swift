@@ -15,6 +15,7 @@ struct SettingsView: View {
     @AppStorage(AlertSoundPlayer.enabledKey) private var soundsEnabled = true
     @AppStorage(AlertSoundPlayer.volumeKey) private var soundVolume = AlertSoundPlayer.defaultVolume
     @AppStorage(SessionWidgetController.collapsesAutomaticallyKey) private var collapsesAutomatically = false
+    @AppStorage(SessionWidgetController.followsActiveDisplayKey) private var followsActiveDisplay = true
     @AppStorage(AppLanguage.storageKey) private var languageCode = AppLanguage.system.rawValue
     @AppStorage(CodexRateLimits.executablePathKey) private var codexExecutablePath = ""
     @State private var launchAtLogin = SMAppService.mainApp.status == .enabled
@@ -53,6 +54,13 @@ struct SettingsView: View {
                     VStack(alignment: .leading, spacing: 3) {
                         Text(verbatim: language.string("Keep the agent list compact"))
                         Text(verbatim: language.string("Keeps all agents visible. Hover to see usage details for up to 10 seconds."))
+                            .font(.caption).foregroundStyle(.secondary)
+                    }
+                }
+                Toggle(isOn: $followsActiveDisplay) {
+                    VStack(alignment: .leading, spacing: 3) {
+                        Text(verbatim: language.string("Show the agent widget on the active display"))
+                        Text(verbatim: language.string("With more than one display, the widget moves to the display of the window you are working in."))
                             .font(.caption).foregroundStyle(.secondary)
                     }
                 }

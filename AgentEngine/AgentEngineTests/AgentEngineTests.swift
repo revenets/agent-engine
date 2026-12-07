@@ -665,3 +665,33 @@ private extension AgentEvent {
         SessionKey(providerID: providerID, externalSessionID: externalSessionID)
     }
 }
+
+nonisolated final class WidgetPlacementTests: XCTestCase {
+    private let laptop = CGRect(x: 0, y: 0, width: 1512, height: 950)
+    private let monitor = CGRect(x: 1512, y: -200, width: 2560, height: 1415)
+
+    func testPlacementKeepsTheNearestCornerOnAnotherDisplay() {
+        let frame = CGRect(x: 1512 - 12 - 300, y: 950 - 12 - 200, width: 300, height: 200)
+        let placement = WidgetPlacement(frame: frame, in: laptop)
+
+        XCTAssertTrue(placement.anchorsRight)
+        XCTAssertTrue(placement.anchorsTop)
+        XCTAssertEqual(placement.origin(for: frame.size, in: monitor),
+                       CGPoint(x: monitor.maxX - 12 - 300, y: monitor.maxY - 12 - 200))
+    }
+
+    func testBottomLeftPlacementGrowsUpwardAndStaysInsideASmallerDisplay() {
+        let placement = WidgetPlacement(frame: CGRect(x: 1600, y: -150, width: 300, height: 200), in: monitor)
+
+        XCTAssertFalse(placement.anchorsRight)
+        XCTAssertFalse(placement.anchorsTop)
+        XCTAssertEqual(placement.origin(for: CGSize(width: 300, height: 400), in: laptop), CGPoint(x: 88, y: 50))
+        XCTAssertEqual(placement.origin(for: CGSize(width: 300, height: 2000), in: laptop).y, laptop.maxY - 2000)
+    }
+
+    func testPlacementRoundTripsThroughDefaults() {
+        let placement = WidgetPlacement(anchorsRight: true, anchorsTop: false, horizontalInset: 12, verticalInset: 40)
+        XCTAssertEqual(WidgetPlacement(dictionary: placement.dictionary), placement)
+        XCTAssertNil(WidgetPlacement(dictionary: [:]))
+    }
+}

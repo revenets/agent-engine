@@ -205,6 +205,18 @@
         "uk" : { "stringUnit" : { "state" : "translated", "value" : "Тримати віджет агентів поверх інших вікон" } }
       }
     },
+    "Show the agent widget on the active display" : {
+      "localizations" : {
+        "de" : { "stringUnit" : { "state" : "translated", "value" : "Agenten-Widget auf dem aktiven Bildschirm zeigen" } },
+        "uk" : { "stringUnit" : { "state" : "translated", "value" : "Показувати віджет агентів на активному дисплеї" } }
+      }
+    },
+    "With more than one display, the widget moves to the display of the window you are working in." : {
+      "localizations" : {
+        "de" : { "stringUnit" : { "state" : "translated", "value" : "Bei mehreren Bildschirmen wechselt das Widget auf den Bildschirm des Fensters, in dem du gerade arbeitest." } },
+        "uk" : { "stringUnit" : { "state" : "translated", "value" : "Якщо дисплеїв кілька, віджет переходить на дисплей вікна, у якому ви працюєте." } }
+      }
+    },
     "When off, the widget comes to the front for 5 seconds when an agent changes status." : {
       "localizations" : {
         "de" : { "stringUnit" : { "state" : "translated", "value" : "Ist diese Option aus, kommt das Widget bei einer Statusänderung für 5 Sekunden in den Vordergrund." } },

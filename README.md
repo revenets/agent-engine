@@ -80,6 +80,7 @@ Connect from the copy in `/Applications`: hooks point at the app that installed 
 
 - **Move:** drag it anywhere, including next to or over the Dock. The position is remembered.
 - **Resize:** drag any edge or corner; text scales with it.
+- **Several displays:** the list moves to the display of the window you are working in and keeps its corner there. Drag it onto another display to keep it there until you switch. Turn this off in Settings → *Show the agent widget on the active display*.
 - **Hide:** Settings → *Show floating agent list*. The menu-bar panel shows the same list.
 
 ## Development
