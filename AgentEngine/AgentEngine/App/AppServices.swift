@@ -1,4 +1,5 @@
 import AppKit
+import SwiftUI
 
 @MainActor
 final class AppServices {
@@ -14,12 +15,24 @@ final class AppServices {
     private var exitCheckTimer: Timer?
     private var claudeBackgroundRefresh: Task<Void, Never>?
     private var terminationObserver: NSObjectProtocol?
+    #if DEBUG
+    private var fixtureWindow: NSWindow?
+    #endif
 
     init() {
         // Unit tests host the app; UI tests launch it with this argument. Neither may touch real files.
         let isRunningTests = ProcessInfo.processInfo.environment["XCTestConfigurationFilePath"] != nil
             || CommandLine.arguments.contains(Self.uiTestingArgument)
         store = SessionStore(persistence: isRunningTests ? nil : SessionPersistence())
+        #if DEBUG
+        if isRunningTests && CommandLine.arguments.contains("-AgentEngineMenuFixture") {
+            store.receive(.mock(type: .workStarted, providerID: .claude, sessionID: "fixture-claude", projectName: "First project"))
+            store.receive(.mock(type: .workStarted, providerID: .codex, sessionID: "fixture-codex", projectName: "Second project"))
+            if CommandLine.arguments.contains("-AgentEngineFixtureWindow") {
+                DispatchQueue.main.async { [weak self] in self?.showFixtureWindow() }
+            }
+        }
+        #endif
         guard !isRunningTests else { return }
 
         for configurator in [HookConfigurator.claude(), .codex()] where configurator.status() == .outdated {
@@ -37,6 +50,10 @@ final class AppServices {
         watcher = EventInboxWatcher(inbox: EventInbox()) { [store] event in store.receive(event) }
         watcher?.start()
         usage.start()
+        if UserDefaults.standard.bool(forKey: HandoffSkill.enabledKey) {
+            do { try HandoffSkill().install() }
+            catch { NSLog("Agent Engine: failed to install handoff skill: \(error)") }
+        }
         codexLimits = CodexLimitsPoller(store: store)
         codexLimits?.start()
 
@@ -64,6 +81,25 @@ final class AppServices {
             }
         }
     }
+
+    #if DEBUG
+    private func showFixtureWindow() {
+        let root = MenuContentView().environmentObject(store).environmentObject(usage)
+        let host = NSHostingView(rootView: root)
+        let window = NSWindow(contentRect: NSRect(x: 100, y: 400, width: 340, height: 380),
+                              styleMask: [.titled, .closable, .resizable], backing: .buffered, defer: false)
+        window.title = "Agent Engine menu fixture"
+        window.contentView = host
+        window.setContentSize(host.fittingSize)
+        window.center()
+        window.makeKeyAndOrderFront(nil)
+        NSApp.activate(ignoringOtherApps: true)
+        fixtureWindow = window
+        DispatchQueue.main.asyncAfter(deadline: .now() + 10) { [weak self] in
+            self?.store.remove(SessionKey(providerID: .codex, externalSessionID: "fixture-codex"))
+        }
+    }
+    #endif
 
     private func refreshClaudeBackgroundSessions() {
         guard claudeBackgroundRefresh == nil else { return }

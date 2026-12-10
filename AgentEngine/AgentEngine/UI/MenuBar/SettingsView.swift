@@ -18,9 +18,11 @@ struct SettingsView: View {
     @AppStorage(SessionWidgetController.followsActiveDisplayKey) private var followsActiveDisplay = false
     @AppStorage(AppLanguage.storageKey) private var languageCode = AppLanguage.system.rawValue
     @AppStorage(CodexRateLimits.executablePathKey) private var codexExecutablePath = ""
+    @AppStorage(HandoffSkill.enabledKey) private var handoffsEnabled = false
     @State private var launchAtLogin = SMAppService.mainApp.status == .enabled
     @State private var launchAtLoginError: String?
     @State private var invalidCodexExecutable = false
+    @State private var handoffError: String?
     
     private var isInstalled: Bool {
         Bundle.main.bundlePath.hasPrefix("/Applications/")
@@ -101,6 +103,33 @@ struct SettingsView: View {
                 IntegrationRow(title: "Claude Code", configurator: .claude(), language: language)
                 IntegrationRow(title: "Codex CLI", configurator: .codex(), language: language,
                                note: language.string("After connecting, run /hooks in Codex once and trust the Agent Engine hooks."))
+                Toggle(isOn: $handoffsEnabled) {
+                    VStack(alignment: .leading, spacing: 3) {
+                        Text(verbatim: language.string("Handoff notes"))
+                        Text(verbatim: language.string("Install skills to save task notes and resume them manually with handoff-resume in Claude or Codex."))
+                            .font(.caption).foregroundStyle(.secondary)
+                    }
+                }
+                .onChange(of: handoffsEnabled) { _, enabled in
+                    if enabled {
+                        do {
+                            try HandoffSkill().install()
+                            handoffError = nil
+                        } catch {
+                            handoffError = error.localizedDescription
+                            handoffsEnabled = false
+                        }
+                    } else if handoffError == nil {
+                        HandoffSkill().remove()
+                    }
+                }
+                if let handoffError {
+                    Text(verbatim: handoffError).font(.caption).foregroundStyle(.red)
+                }
+                if handoffsEnabled {
+                    Text(verbatim: language.string("If an agent is already running, reload skills in Claude or restart Codex."))
+                        .font(.caption).foregroundStyle(.secondary)
+                }
                 LabeledContent {
                     if !codexExecutablePath.isEmpty {
                         Button(language.string("Reset")) { codexExecutablePath = "" }

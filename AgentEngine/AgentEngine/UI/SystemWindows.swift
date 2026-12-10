@@ -63,18 +63,95 @@ private struct MenuPanelWindowAnchor: NSViewRepresentable {
 @available(macOS 26.0, *)
 private final class MenuPanelChromeView: NSView {
     var onOverflow: ((EdgeInsets) -> Void)?
-    private var reported = EdgeInsets()
+    private var reported: EdgeInsets?
+    private var updateScheduled = false
+    private var spaceObserver: NSObjectProtocol?
 
     override func viewDidMoveToWindow() {
         super.viewDidMoveToWindow()
-        clearHostChrome()
+        if let spaceObserver {
+            NSWorkspace.shared.notificationCenter.removeObserver(spaceObserver)
+            self.spaceObserver = nil
+        }
+        learnedChrome = false
+        reported = nil
+        guard window != nil else { return }
+        spaceObserver = NSWorkspace.shared.notificationCenter.addObserver(
+            forName: NSWorkspace.activeSpaceDidChangeNotification, object: nil, queue: .main
+        ) { [weak self] _ in
+            self?.scheduleUpdate()
+        }
+        scheduleUpdate()
     }
 
     override func layout() {
         super.layout()
+        scheduleUpdate()
+    }
+
+    /// Frame changes and SwiftUI state updates inside AppKit's layout pass can trigger a nested
+    /// layout with transient geometry. Coalesce them until the current pass has finished.
+    private func scheduleUpdate() {
+        guard !updateScheduled else { return }
+        updateScheduled = true
+        DispatchQueue.main.async { [weak self] in
+            guard let self else { return }
+            self.updateScheduled = false
+            guard self.window != nil else { return }
+            self.updateChrome()
+        }
+    }
+
+    private func updateChrome() {
         clearHostChrome()
+        if hugContent() {
+            scheduleUpdate()
+            return
+        }
         reportOverflow()
         keepOnScreen()
+    }
+
+    deinit {
+        if let spaceObserver { NSWorkspace.shared.notificationCenter.removeObserver(spaceObserver) }
+    }
+
+    /// MenuBarExtra keeps the window size from when the menu opened. Removing a row leaves the old
+    /// height, and the system draws a second shape in the gap. Shrink or grow to the content, with
+    /// the menu bar edge held still.
+    private var chrome = EdgeInsets()
+    private var learnedChrome = false
+
+    private func hugContent() -> Bool {
+        guard let window, let content = window.contentView else { return false }
+        let mine = convert(bounds, to: content)
+        guard mine.width > 1, mine.height > 1 else { return false }
+        let host = content.bounds
+        let top: CGFloat
+        let bottom: CGFloat
+        if content.isFlipped {
+            top = mine.minY - host.minY
+            bottom = host.maxY - mine.maxY
+        } else {
+            top = host.maxY - mine.maxY
+            bottom = mine.minY - host.minY
+        }
+        let measured = EdgeInsets(top: top, leading: mine.minX - host.minX, bottom: bottom, trailing: host.maxX - mine.maxX)
+        if !learnedChrome, measured.top >= 0, measured.top < 24, measured.bottom >= 0, measured.bottom < 24,
+           measured.top + measured.bottom > 0 {
+            chrome = measured
+            learnedChrome = true
+            return false
+        }
+        guard learnedChrome else { return false }
+        let excess = (measured.top - chrome.top) + (measured.bottom - chrome.bottom)
+        guard abs(excess) > 8 else { return false }
+        var frame = window.frame
+        frame.size.height -= excess
+        frame.origin.y += excess
+        guard frame.size.height > 40 else { return false }
+        window.setFrame(frame, display: true)
+        return true
     }
 
     /// How far the window extends past this view. The plate grows by the same amount.
@@ -98,7 +175,7 @@ private final class MenuPanelChromeView: NSView {
             bottom: clamped(bottom),
             trailing: clamped(host.maxX - mine.maxX)
         )
-        guard differs(next, reported) else { return }
+        if let reported, !differs(next, reported) { return }
         reported = next
         onOverflow?(next)
     }
@@ -127,18 +204,14 @@ private final class MenuPanelChromeView: NSView {
 
     /// The material fills the whole window, including the padding macOS adds past the SwiftUI content.
     /// That padding is placed past the right edge of the display, so the corners are cut off.
-    private var lastShift: Date?
-
     private func keepOnScreen() {
         guard let window, let screen = window.screen ?? NSScreen.main else { return }
         let visible = screen.visibleFrame
         var frame = window.frame
         if frame.maxX > visible.maxX { frame.origin.x -= frame.maxX - visible.maxX }
         if frame.minX < visible.minX { frame.origin.x += visible.minX - frame.minX }
-        guard frame.origin.x != window.frame.origin.x else { return }
-        if let lastShift, Date().timeIntervalSince(lastShift) < 0.3 { return }
-        lastShift = Date()
-        window.setFrame(frame, display: true)
+        guard abs(frame.origin.x - window.frame.origin.x) > 0.5 else { return }
+        window.setFrameOrigin(frame.origin)
     }
 }
 
@@ -184,6 +257,33 @@ enum SettingsWindow {
         }
         window = found
         return found
+    }
+}
+
+/// The handoff history window. SwiftUI would otherwise reopen it on the desktop that last hosted it.
+enum HandoffWindow {
+    private static weak var window: NSWindow?
+    private static let behavior: NSWindow.CollectionBehavior = [.moveToActiveSpace, .fullScreenAuxiliary]
+
+    static func note(_ window: NSWindow) {
+        self.window = window
+        window.collectionBehavior.formUnion(behavior)
+    }
+
+    static func openOnActiveSpace(_ open: @escaping () -> Void) {
+        if let window, !window.isOnActiveSpace {
+            window.orderOut(nil)
+        }
+        open()
+        DispatchQueue.main.async {
+            guard let window else { return }
+            note(window)
+            if !window.isOnActiveSpace {
+                window.orderOut(nil)
+                window.makeKeyAndOrderFront(nil)
+            }
+            NSApp.activate(ignoringOtherApps: true)
+        }
     }
 }
 

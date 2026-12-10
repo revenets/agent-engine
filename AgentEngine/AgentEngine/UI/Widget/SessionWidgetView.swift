@@ -383,6 +383,10 @@ private struct GroupedSessionRow: View {
             .accessibilityLabel(accessibilityLabel(shellCount: shellOutputs.count))
             .accessibilityHint(session.isClaudeBackground == true ? "Opens the project folder" : "Opens the terminal running this agent")
 
+            if session.backgroundTaskCount > 0 {
+                BackgroundTaskBadge(count: session.backgroundTaskCount, tooltip: BackgroundTaskBadge.tip(for: session))
+                    .layoutPriority(2)
+            }
             if !shellOutputs.isEmpty {
                 ShellTaskButton(count: shellOutputs.count) {
                     ShellOutputOpener.open(shellOutputs)
@@ -430,11 +434,6 @@ private struct GroupedSessionRow: View {
                 .foregroundStyle(.secondary)
                 .lineLimit(1)
                 .layoutPriority(0)
-            Spacer(minLength: 6 * scale)
-            if session.backgroundTaskCount > 0 {
-                BackgroundTaskBadge(count: session.backgroundTaskCount, tooltip: BackgroundTaskBadge.tip(for: session))
-                    .layoutPriority(2)
-            }
         }
     }
 
