@@ -10,6 +10,18 @@ import SwiftUI
 
 // MARK: - Menu panel
 
+enum MenuPanelGeometry {
+    static func overflow(content: CGRect, window: CGRect, flipped: Bool) -> EdgeInsets {
+        func clamp(_ value: CGFloat) -> CGFloat { min(max(0, value), 40) }
+        return EdgeInsets(
+            top: clamp(flipped ? content.minY - window.minY : window.maxY - content.maxY),
+            leading: clamp(content.minX - window.minX),
+            bottom: clamp(flipped ? window.maxY - content.maxY : content.minY - window.minY),
+            trailing: clamp(window.maxX - content.maxX)
+        )
+    }
+}
+
 /// On macOS 26 and later the menu-bar window is a few points larger than its SwiftUI content.
 /// The system paints a second rounded backing in that gap, and the shadow is clipped into a hard edge.
 /// One material fill covers the whole window, and the host window itself stays clear so its shadow
@@ -156,25 +168,11 @@ private final class MenuPanelChromeView: NSView {
 
     /// How far the window extends past this view. The plate grows by the same amount.
     private func reportOverflow() {
-        guard let content = window?.contentView else { return }
+        guard let window, let content = window.contentView else { return }
         let mine = convert(bounds, to: content)
         guard mine.width > 1, mine.height > 1 else { return }
-        let host = content.bounds
-        let top: CGFloat
-        let bottom: CGFloat
-        if content.isFlipped {
-            top = mine.minY - host.minY
-            bottom = host.maxY - mine.maxY
-        } else {
-            top = host.maxY - mine.maxY
-            bottom = mine.minY - host.minY
-        }
-        let next = EdgeInsets(
-            top: clamped(top),
-            leading: clamped(mine.minX - host.minX),
-            bottom: clamped(bottom),
-            trailing: clamped(host.maxX - mine.maxX)
-        )
+        let windowRect = content.convert(window.convertFromScreen(window.frame), from: nil)
+        let next = MenuPanelGeometry.overflow(content: mine, window: windowRect, flipped: content.isFlipped)
         if let reported, !differs(next, reported) { return }
         reported = next
         onOverflow?(next)
@@ -184,8 +182,6 @@ private final class MenuPanelChromeView: NSView {
         abs(a.top - b.top) > 0.5 || abs(a.leading - b.leading) > 0.5
             || abs(a.bottom - b.bottom) > 0.5 || abs(a.trailing - b.trailing) > 0.5
     }
-
-    private func clamped(_ value: CGFloat) -> CGFloat { min(max(0, value), 40) }
 
     private func clearHostChrome() {
         guard let window else { return }
