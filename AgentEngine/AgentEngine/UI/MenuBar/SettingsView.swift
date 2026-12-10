@@ -130,19 +130,21 @@ struct SettingsView: View {
                     Text(verbatim: language.string("If an agent is already running, reload skills in Claude or restart Codex."))
                         .font(.caption).foregroundStyle(.secondary)
                 }
-                LabeledContent {
-                    if !codexExecutablePath.isEmpty {
-                        Button(language.string("Reset")) { codexExecutablePath = "" }
-                    }
-                    Button(language.string("Choose…"), action: chooseCodexExecutable)
-                } label: {
-                    Text(verbatim: language.string("Codex executable for plan limits"))
-                    if !codexExecutablePath.isEmpty {
-                        Text(verbatim: codexExecutablePath)
-                            .font(.caption)
-                            .lineLimit(1)
-                            .truncationMode(.middle)
-                            .help(codexExecutablePath)
+                if !codexExecutablePath.isEmpty || CodexRateLimits.executable(configuredPath: nil) == nil {
+                    LabeledContent {
+                        if !codexExecutablePath.isEmpty {
+                            Button(language.string("Reset")) { codexExecutablePath = "" }
+                        }
+                        Button(language.string("Choose…"), action: chooseCodexExecutable)
+                    } label: {
+                        Text(verbatim: language.string("Codex executable for plan limits"))
+                        if !codexExecutablePath.isEmpty {
+                            Text(verbatim: codexExecutablePath)
+                                .font(.caption)
+                                .lineLimit(1)
+                                .truncationMode(.middle)
+                                .help(codexExecutablePath)
+                        }
                     }
                 }
             } header: {
