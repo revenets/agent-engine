@@ -29,7 +29,12 @@ struct AgentEngineApp: App {
             IndicatorLabel(state: store.globalState)
         }
         .menuBarExtraStyle(.window)
-        
+
+        Window("Handoffs", id: "handoffs") {
+            HandoffHistoryView()
+        }
+        .defaultSize(width: 720, height: 480)
+
         Settings {
             SettingsView()
         }

@@ -5,7 +5,9 @@ import Foundation
 nonisolated enum UsageReport {
     private static let modelSlugCharacters = CharacterSet(charactersIn: "ABCDEFGHIJKLMNOPQRSTUVWXYZabcdefghijklmnopqrstuvwxyz0123456789._-")
     /// Claude Code status line input: `model`, `context_window` and, for subscribers, `rate_limits`.
-    static func fromClaudeStatusLine(_ payload: [String: Any]) -> SessionUsage? {
+    static func fromClaudeStatusLine(_ payload: [String: Any],
+                                     configDir: String? = ProcessInfo.processInfo.environment["CLAUDE_CONFIG_DIR"],
+                                     home: URL = FileManager.default.homeDirectoryForCurrentUser) -> SessionUsage? {
         guard let sessionID = payload["session_id"] as? String, !sessionID.isEmpty else { return nil }
         let context = payload["context_window"] as? [String: Any]
         let limits = payload["rate_limits"] as? [String: Any]
@@ -18,11 +20,22 @@ nonisolated enum UsageReport {
             model: model.flatMap(modelSlug),
             fiveHour: window(limits?["five_hour"]),
             sevenDay: window(limits?["seven_day"]),
-            fable: fableWindow(limits)
+            fable: fableWindow(limits),
+            accountID: accountID(configDir: configDir, home: home)
         )
         return usage.model == nil && usage.contextPercent == nil && usage.fiveHour == nil
             && usage.sevenDay == nil && usage.fable == nil
             ? nil : usage
+    }
+
+    /// Claude accounts are told apart by `CLAUDE_CONFIG_DIR`, which hooks inherit from `claude`.
+    /// Nil is the default account (`~/.claude`); `~/.claude-work` becomes "claude-work".
+    static func accountID(configDir: String?, home: URL) -> String? {
+        guard let configDir, !configDir.isEmpty else { return nil }
+        let url = URL(fileURLWithPath: (configDir as NSString).expandingTildeInPath).standardizedFileURL
+        if url.path == home.appendingPathComponent(".claude").standardizedFileURL.path { return nil }
+        let name = url.lastPathComponent.drop { $0 == "." }
+        return name.isEmpty ? nil : String(name.prefix(64))
     }
 
     /// Codex `PostModelRequest`: the request's input tokens are what the context held at that point.

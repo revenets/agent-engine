@@ -1,6 +1,38 @@
 {
   "sourceLanguage" : "en",
   "strings" : {
+"Play sounds for Codex approval requests": {
+    "localizations": {
+      "uk": {
+        "stringUnit": {
+          "state": "translated",
+          "value": "Звук запитів дозволу Codex"
+        }
+      },
+      "de": {
+        "stringUnit": {
+          "state": "translated",
+          "value": "Töne für Codex-Genehmigungsanfragen abspielen"
+        }
+      }
+    }
+  },
+  "Turn off when using Approve for me. Approval requests remain visible in the agent list.": {
+    "localizations": {
+      "uk": {
+        "stringUnit": {
+          "state": "translated",
+          "value": "Вимкніть, якщо використовуєте Approve for me. Запити дозволу залишаться видимими у списку агентів."
+        }
+      },
+      "de": {
+        "stringUnit": {
+          "state": "translated",
+          "value": "Bei Verwendung von Approve for me ausschalten. Genehmigungsanfragen bleiben in der Agentenliste sichtbar."
+        }
+      }
+    }
+  },
     "%@ contains an invalid hooks configuration and was left unchanged." : {
       "localizations" : {
         "de" : { "stringUnit" : { "state" : "translated", "value" : "%1$@ enthält eine ungültige Hook-Konfiguration und wurde nicht verändert." } },
@@ -151,6 +183,96 @@
         "uk" : { "stringUnit" : { "state" : "translated", "value" : "Запускати під час входу" } }
       }
     },
+    "Add Claude account…" : {
+      "localizations" : {
+        "de" : { "stringUnit" : { "state" : "translated", "value" : "Claude-Konto hinzufügen…" } },
+        "uk" : { "stringUnit" : { "state" : "translated", "value" : "Додати акаунт Claude…" } }
+      }
+    },
+    "Choose the account's config folder (CLAUDE_CONFIG_DIR), for example ~/.claude-work" : {
+      "localizations" : {
+        "de" : { "stringUnit" : { "state" : "translated", "value" : "Konfigurationsordner des Kontos (CLAUDE_CONFIG_DIR) wählen, z. B. ~/.claude-work" } },
+        "uk" : { "stringUnit" : { "state" : "translated", "value" : "Оберіть теку конфігурації акаунта (CLAUDE_CONFIG_DIR), наприклад ~/.claude-work" } }
+      }
+    },
+    "Name" : {
+      "localizations" : {
+        "de" : { "stringUnit" : { "state" : "translated", "value" : "Name" } },
+        "uk" : { "stringUnit" : { "state" : "translated", "value" : "Назва" } }
+      }
+    },
+    "Copy launch command" : {
+      "localizations" : {
+        "de" : { "stringUnit" : { "state" : "translated", "value" : "Startbefehl kopieren" } },
+        "uk" : { "stringUnit" : { "state" : "translated", "value" : "Копіювати команду запуску" } }
+      }
+    },
+    "Remove" : {
+      "localizations" : {
+        "de" : { "stringUnit" : { "state" : "translated", "value" : "Entfernen" } },
+        "uk" : { "stringUnit" : { "state" : "translated", "value" : "Видалити" } }
+      }
+    },
+    "Claude Code" : {
+      "localizations" : {
+        "de" : { "stringUnit" : { "state" : "translated", "value" : "Claude Code" } },
+        "uk" : { "stringUnit" : { "state" : "translated", "value" : "Claude Code" } }
+      }
+    },
+    "Codex" : {
+      "localizations" : {
+        "de" : { "stringUnit" : { "state" : "translated", "value" : "Codex" } },
+        "uk" : { "stringUnit" : { "state" : "translated", "value" : "Codex" } }
+      }
+    },
+    "Claude Code accounts" : {
+      "localizations" : {
+        "de" : { "stringUnit" : { "state" : "translated", "value" : "Claude-Code-Konten" } },
+        "uk" : { "stringUnit" : { "state" : "translated", "value" : "Акаунти Claude Code" } }
+      }
+    },
+    "Account name" : {
+      "localizations" : {
+        "de" : { "stringUnit" : { "state" : "translated", "value" : "Kontoname" } },
+        "uk" : { "stringUnit" : { "state" : "translated", "value" : "Назва акаунта" } }
+      }
+    },
+    "Each account reports its own usage limits. Names appear in the agent list." : {
+      "localizations" : {
+        "de" : { "stringUnit" : { "state" : "translated", "value" : "Jedes Konto meldet seine eigenen Limits. Die Namen erscheinen in der Agentenliste." } },
+        "uk" : { "stringUnit" : { "state" : "translated", "value" : "Кожен акаунт має власні ліміти. Назви показуються у списку агентів." } }
+      }
+    },
+    "Rename…" : {
+      "localizations" : {
+        "de" : { "stringUnit" : { "state" : "translated", "value" : "Umbenennen…" } },
+        "uk" : { "stringUnit" : { "state" : "translated", "value" : "Перейменувати…" } }
+      }
+    },
+    "Options" : {
+      "localizations" : {
+        "de" : { "stringUnit" : { "state" : "translated", "value" : "Optionen" } },
+        "uk" : { "stringUnit" : { "state" : "translated", "value" : "Опції" } }
+      }
+    },
+    "Rename account" : {
+      "localizations" : {
+        "de" : { "stringUnit" : { "state" : "translated", "value" : "Konto umbenennen" } },
+        "uk" : { "stringUnit" : { "state" : "translated", "value" : "Перейменувати акаунт" } }
+      }
+    },
+    "Save" : {
+      "localizations" : {
+        "de" : { "stringUnit" : { "state" : "translated", "value" : "Sichern" } },
+        "uk" : { "stringUnit" : { "state" : "translated", "value" : "Зберегти" } }
+      }
+    },
+    "Cancel" : {
+      "localizations" : {
+        "de" : { "stringUnit" : { "state" : "translated", "value" : "Abbrechen" } },
+        "uk" : { "stringUnit" : { "state" : "translated", "value" : "Скасувати" } }
+      }
+    },
     "Not connected" : {
       "localizations" : {
         "de" : { "stringUnit" : { "state" : "translated", "value" : "Nicht verbunden" } },
@@ -205,6 +327,18 @@
         "uk" : { "stringUnit" : { "state" : "translated", "value" : "Тримати віджет агентів поверх інших вікон" } }
       }
     },
+    "Show the agent widget on the active display" : {
+      "localizations" : {
+        "de" : { "stringUnit" : { "state" : "translated", "value" : "Agenten-Widget auf dem aktiven Bildschirm zeigen" } },
+        "uk" : { "stringUnit" : { "state" : "translated", "value" : "Показувати віджет агентів на активному дисплеї" } }
+      }
+    },
+    "With more than one display, the widget moves to the display of the window you are working in." : {
+      "localizations" : {
+        "de" : { "stringUnit" : { "state" : "translated", "value" : "Bei mehreren Bildschirmen wechselt das Widget auf den Bildschirm des Fensters, in dem du gerade arbeitest." } },
+        "uk" : { "stringUnit" : { "state" : "translated", "value" : "Якщо дисплеїв кілька, віджет переходить на дисплей вікна, у якому ви працюєте." } }
+      }
+    },
     "When off, the widget comes to the front for 5 seconds when an agent changes status." : {
       "localizations" : {
         "de" : { "stringUnit" : { "state" : "translated", "value" : "Ist diese Option aus, kommt das Widget bei einer Statusänderung für 5 Sekunden in den Vordergrund." } },
@@ -215,6 +349,132 @@
       "localizations" : {
         "de" : { "stringUnit" : { "state" : "translated", "value" : "Diese Kopie läuft unter %1$@. Die Hooks zeigen auf die App, die sie verbunden hat. Verbinde sie daher über die Kopie in /Applications." } },
         "uk" : { "stringUnit" : { "state" : "translated", "value" : "Ця копія запущена з %1$@. Хуки вказують на застосунок, який їх підключив, тож підключайте їх з копії в /Applications." } }
+      }
+    },
+    "If an agent is already running, reload skills in Claude or restart Codex." : {
+      "localizations" : {
+        "de" : { "stringUnit" : { "state" : "translated", "value" : "Wenn ein Agent bereits läuft, lade die Skills in Claude neu oder starte Codex erneut." } },
+        "uk" : { "stringUnit" : { "state" : "translated", "value" : "Якщо агент уже запущений, перезавантажте skills у Claude або перезапустіть Codex." } }
+      }
+    },
+    "Handoff notes" : {
+      "localizations" : {
+        "de" : { "stringUnit" : { "state" : "translated", "value" : "Übergabenotizen" } },
+        "uk" : { "stringUnit" : { "state" : "translated", "value" : "Нотатки handoff" } }
+      }
+    },
+    "Install skills to save task notes and resume them manually with handoff-resume in Claude or Codex." : {
+      "localizations" : {
+        "de" : { "stringUnit" : { "state" : "translated", "value" : "Installiert Skills für Aufgabennotizen und die manuelle Fortsetzung mit handoff-resume in Claude oder Codex." } },
+        "uk" : { "stringUnit" : { "state" : "translated", "value" : "Встановлює skills для збереження нотаток і ручного продовження через handoff-resume у Claude або Codex." } }
+      }
+    },
+    "A short note lets the other agent finish the task when a usage limit is close." : {
+      "localizations" : {
+        "de" : { "stringUnit" : { "state" : "translated", "value" : "Eine kurze Notiz lässt den anderen Agenten die Aufgabe zu Ende führen, wenn ein Nutzungslimit nahe ist." } },
+        "uk" : { "stringUnit" : { "state" : "translated", "value" : "Коротка нотатка дає змогу іншому агенту завершити завдання, коли ліміт близько." } }
+      }
+    },
+    "No handoff has been written for this project. Ask %@ to write it before the limit stops this session." : {
+      "localizations" : {
+        "de" : { "stringUnit" : { "state" : "translated", "value" : "Für dieses Projekt wurde noch keine Übergabe geschrieben. Bitte %1$@, sie zu schreiben, bevor das Limit diese Sitzung stoppt." } },
+        "uk" : { "stringUnit" : { "state" : "translated", "value" : "Для цього проєкту ще немає передачі. Попросіть %1$@ написати її, перш ніж ліміт зупинить цю сесію." } }
+      }
+    },
+    "An open Claude session needs /reload-skills. An open Codex session needs to be started again." : {
+      "localizations" : {
+        "de" : { "stringUnit" : { "state" : "translated", "value" : "Eine offene Claude-Sitzung braucht /reload-skills. Eine offene Codex-Sitzung muss neu gestartet werden." } },
+        "uk" : { "stringUnit" : { "state" : "translated", "value" : "Відкритій сесії Claude потрібна команда /reload-skills. Відкриту сесію Codex потрібно запустити знову." } }
+      }
+    },
+    "Run /reload-skills in Claude. Start Codex again." : {
+      "localizations" : {
+        "de" : { "stringUnit" : { "state" : "translated", "value" : "/reload-skills in Claude ausführen. Codex neu starten." } },
+        "uk" : { "stringUnit" : { "state" : "translated", "value" : "Виконайте /reload-skills у Claude. Запустіть Codex знову." } }
+      }
+    },
+    "%@ is close to its 5-hour limit in %@." : {
+      "localizations" : {
+        "de" : { "stringUnit" : { "state" : "translated", "value" : "%1$@ ist in %2$@ nahe am 5-Stunden-Limit." } },
+        "uk" : { "stringUnit" : { "state" : "translated", "value" : "%1$@ у %2$@ близько до 5-годинного ліміту." } }
+      }
+    },
+    "Continue across Claude and Codex" : {
+      "localizations" : {
+        "de" : { "stringUnit" : { "state" : "translated", "value" : "Zwischen Claude und Codex fortsetzen" } },
+        "uk" : { "stringUnit" : { "state" : "translated", "value" : "Продовжувати між Claude і Codex" } }
+      }
+    },
+    "Continue in Claude" : {
+      "localizations" : {
+        "de" : { "stringUnit" : { "state" : "translated", "value" : "In Claude fortsetzen" } },
+        "uk" : { "stringUnit" : { "state" : "translated", "value" : "Продовжити в Claude" } }
+      }
+    },
+    "Continue in Codex" : {
+      "localizations" : {
+        "de" : { "stringUnit" : { "state" : "translated", "value" : "In Codex fortsetzen" } },
+        "uk" : { "stringUnit" : { "state" : "translated", "value" : "Продовжити в Codex" } }
+      }
+    },
+    "Delete" : {
+      "localizations" : {
+        "de" : { "stringUnit" : { "state" : "translated", "value" : "Löschen" } },
+        "uk" : { "stringUnit" : { "state" : "translated", "value" : "Видалити" } }
+      }
+    },
+    "Delete every note for %@?" : {
+      "localizations" : {
+        "de" : { "stringUnit" : { "state" : "translated", "value" : "Alle Notizen für %1$@ löschen?" } },
+        "uk" : { "stringUnit" : { "state" : "translated", "value" : "Видалити всі нотатки для %1$@?" } }
+      }
+    },
+    "Delete project notes" : {
+      "localizations" : {
+        "de" : { "stringUnit" : { "state" : "translated", "value" : "Projektnotizen löschen" } },
+        "uk" : { "stringUnit" : { "state" : "translated", "value" : "Видалити нотатки проєкту" } }
+      }
+    },
+    "Done" : {
+      "localizations" : {
+        "de" : { "stringUnit" : { "state" : "translated", "value" : "Fertig" } },
+        "uk" : { "stringUnit" : { "state" : "translated", "value" : "Готово" } }
+      }
+    },
+    "No handoffs yet" : {
+      "localizations" : {
+        "de" : { "stringUnit" : { "state" : "translated", "value" : "Noch keine Übergaben" } },
+        "uk" : { "stringUnit" : { "state" : "translated", "value" : "Передач ще немає" } }
+      }
+    },
+    "Not now" : {
+      "localizations" : {
+        "de" : { "stringUnit" : { "state" : "translated", "value" : "Nicht jetzt" } },
+        "uk" : { "stringUnit" : { "state" : "translated", "value" : "Не зараз" } }
+      }
+    },
+    "Ready" : {
+      "localizations" : {
+        "de" : { "stringUnit" : { "state" : "translated", "value" : "Bereit" } },
+        "uk" : { "stringUnit" : { "state" : "translated", "value" : "Готово до передачі" } }
+      }
+    },
+    "Show handoff" : {
+      "localizations" : {
+        "de" : { "stringUnit" : { "state" : "translated", "value" : "Übergabe zeigen" } },
+        "uk" : { "stringUnit" : { "state" : "translated", "value" : "Показати передачу" } }
+      }
+    },
+    "Start %@ in this project: %@" : {
+      "localizations" : {
+        "de" : { "stringUnit" : { "state" : "translated", "value" : "%1$@ in diesem Projekt starten: %2$@" } },
+        "uk" : { "stringUnit" : { "state" : "translated", "value" : "Запустіть %1$@ у цьому проєкті: %2$@" } }
+      }
+    },
+    "Working" : {
+      "localizations" : {
+        "de" : { "stringUnit" : { "state" : "translated", "value" : "In Arbeit" } },
+        "uk" : { "stringUnit" : { "state" : "translated", "value" : "У роботі" } }
       }
     },
     "Update" : {

@@ -13,6 +13,8 @@ struct MenuContentView: View {
     @EnvironmentObject private var store: SessionStore
     @EnvironmentObject private var usage: UsageStore
     @Environment(\.openSettings) private var openSettings
+    @Environment(\.openWindow) private var openWindow
+    @AppStorage(HandoffSkill.enabledKey) private var handoffsEnabled = false
     private let focusService = SessionFocusService()
     
     var body: some View {
@@ -44,6 +46,11 @@ struct MenuContentView: View {
             #endif
             
             Divider().padding(.vertical, 6)
+            if handoffsEnabled {
+                MenuItemButton(title: "Handoffs") {
+                    HandoffWindow.openOnActiveSpace { openWindow(id: "handoffs") }
+                }
+            }
             MenuItemButton(title: "Settings…", shortcut: "⌘,") {
                 SettingsWindow.openOnActiveSpace { openSettings() }
             }
@@ -55,7 +62,6 @@ struct MenuContentView: View {
         }
         .padding(6)
         .frame(width: 340, alignment: .leading)
-        .modifier(MenuPanelChrome())
     }
     
     private func sessionList(_ sessions: [AgentSession], now: Date) -> some View {

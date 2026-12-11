@@ -8,140 +8,6 @@
 import AppKit
 import SwiftUI
 
-// MARK: - Menu panel
-
-/// On macOS 26 and later the menu-bar window is a few points larger than its SwiftUI content.
-/// The system paints a second rounded backing in that gap, and the shadow is clipped into a hard edge.
-/// One material fill covers the whole window, and the host window itself stays clear so its shadow
-/// follows that single shape. The extra width hangs off the right edge of the screen, which slices
-/// the corners, so the window is shifted back on screen.
-struct MenuPanelChrome: ViewModifier {
-    @State private var overflow = EdgeInsets()
-
-    @ViewBuilder
-    func body(content: Content) -> some View {
-        if #available(macOS 26.0, *) {
-            content
-                .background { plate { $0.fill(.regularMaterial) } }
-                .overlay { plate { $0.strokeBorder(Color(nsColor: .separatorColor).opacity(0.45), lineWidth: 1) } }
-                .background(MenuPanelWindowAnchor(overflow: $overflow))
-        } else {
-            content
-        }
-    }
-
-    /// The rounded plate, grown from the SwiftUI content out to the window's real bounds.
-    @available(macOS 26.0, *)
-    private func plate<S: View>(@ViewBuilder paint: @escaping (RoundedRectangle) -> S) -> some View {
-        GeometryReader { geo in
-            paint(RoundedRectangle(cornerRadius: 16, style: .continuous))
-                .frame(
-                    width: geo.size.width + overflow.leading + overflow.trailing,
-                    height: geo.size.height + overflow.top + overflow.bottom
-                )
-                .offset(x: -overflow.leading, y: -overflow.top)
-        }
-        .allowsHitTesting(false)
-    }
-}
-
-@available(macOS 26.0, *)
-private struct MenuPanelWindowAnchor: NSViewRepresentable {
-    @Binding var overflow: EdgeInsets
-
-    func makeNSView(context: Context) -> NSView {
-        let view = MenuPanelChromeView()
-        view.onOverflow = { overflow = $0 }
-        return view
-    }
-
-    func updateNSView(_ nsView: NSView, context: Context) {
-        (nsView as? MenuPanelChromeView)?.onOverflow = { overflow = $0 }
-    }
-}
-
-@available(macOS 26.0, *)
-private final class MenuPanelChromeView: NSView {
-    var onOverflow: ((EdgeInsets) -> Void)?
-    private var reported = EdgeInsets()
-
-    override func viewDidMoveToWindow() {
-        super.viewDidMoveToWindow()
-        clearHostChrome()
-    }
-
-    override func layout() {
-        super.layout()
-        clearHostChrome()
-        reportOverflow()
-        keepOnScreen()
-    }
-
-    /// How far the window extends past this view. The plate grows by the same amount.
-    private func reportOverflow() {
-        guard let content = window?.contentView else { return }
-        let mine = convert(bounds, to: content)
-        guard mine.width > 1, mine.height > 1 else { return }
-        let host = content.bounds
-        let top: CGFloat
-        let bottom: CGFloat
-        if content.isFlipped {
-            top = mine.minY - host.minY
-            bottom = host.maxY - mine.maxY
-        } else {
-            top = host.maxY - mine.maxY
-            bottom = mine.minY - host.minY
-        }
-        let next = EdgeInsets(
-            top: clamped(top),
-            leading: clamped(mine.minX - host.minX),
-            bottom: clamped(bottom),
-            trailing: clamped(host.maxX - mine.maxX)
-        )
-        guard differs(next, reported) else { return }
-        reported = next
-        onOverflow?(next)
-    }
-
-    private func differs(_ a: EdgeInsets, _ b: EdgeInsets) -> Bool {
-        abs(a.top - b.top) > 0.5 || abs(a.leading - b.leading) > 0.5
-            || abs(a.bottom - b.bottom) > 0.5 || abs(a.trailing - b.trailing) > 0.5
-    }
-
-    private func clamped(_ value: CGFloat) -> CGFloat { min(max(0, value), 40) }
-
-    private func clearHostChrome() {
-        guard let window else { return }
-        window.isOpaque = false
-        window.backgroundColor = .clear
-        window.hasShadow = true
-        for backing in [window.contentView, window.contentView?.superview].compactMap({ $0 }) {
-            backing.wantsLayer = true
-            backing.layer?.backgroundColor = NSColor.clear.cgColor
-            backing.layer?.borderWidth = 0
-            backing.layer?.shadowOpacity = 0
-            backing.layer?.masksToBounds = false
-        }
-        window.invalidateShadow()
-    }
-
-    /// The material fills the whole window, including the padding macOS adds past the SwiftUI content.
-    /// That padding is placed past the right edge of the display, so the corners are cut off.
-    private var lastShift: Date?
-
-    private func keepOnScreen() {
-        guard let window, let screen = window.screen ?? NSScreen.main else { return }
-        let visible = screen.visibleFrame
-        var frame = window.frame
-        if frame.maxX > visible.maxX { frame.origin.x -= frame.maxX - visible.maxX }
-        if frame.minX < visible.minX { frame.origin.x += visible.minX - frame.minX }
-        guard frame.origin.x != window.frame.origin.x else { return }
-        if let lastShift, Date().timeIntervalSince(lastShift) < 0.3 { return }
-        lastShift = Date()
-        window.setFrame(frame, display: true)
-    }
-}
-
 // MARK: - Settings on the current Desktop
 
 /// SwiftUI remembers the Desktop a Settings window was last shown on and reopens it there.
@@ -184,6 +50,33 @@ enum SettingsWindow {
         }
         window = found
         return found
+    }
+}
+
+/// The handoff history window. SwiftUI would otherwise reopen it on the desktop that last hosted it.
+enum HandoffWindow {
+    private static weak var window: NSWindow?
+    private static let behavior: NSWindow.CollectionBehavior = [.moveToActiveSpace, .fullScreenAuxiliary]
+
+    static func note(_ window: NSWindow) {
+        self.window = window
+        window.collectionBehavior.formUnion(behavior)
+    }
+
+    static func openOnActiveSpace(_ open: @escaping () -> Void) {
+        if let window, !window.isOnActiveSpace {
+            window.orderOut(nil)
+        }
+        open()
+        DispatchQueue.main.async {
+            guard let window else { return }
+            note(window)
+            if !window.isOnActiveSpace {
+                window.orderOut(nil)
+                window.makeKeyAndOrderFront(nil)
+            }
+            NSApp.activate(ignoringOtherApps: true)
+        }
     }
 }
 

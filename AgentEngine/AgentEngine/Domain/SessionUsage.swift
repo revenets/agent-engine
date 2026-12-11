@@ -20,6 +20,8 @@ nonisolated struct SessionUsage: Codable, Equatable, Sendable {
     var sevenDay: Window?
     /// Claude's separate weekly Fable window. Absent for Codex and for plans that have no Fable bucket.
     var fable: Window? = nil
+    /// Which Claude account (config directory) reported this. Nil for the default account and for Codex.
+    var accountID: String? = nil
 
     var key: SessionKey { SessionKey(providerID: providerID, externalSessionID: sessionID) }
 

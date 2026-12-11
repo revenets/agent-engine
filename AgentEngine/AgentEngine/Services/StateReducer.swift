@@ -33,6 +33,15 @@ struct StateReducer {
             return session
         }
 
+        // A new model response means the preceding tool batch has settled, including
+        // denied calls that never emit PostToolUse. Do not reuse those calls as
+        // candidates for a later permission request in the same turn.
+        if event.type == .modelRequestCompleted, let context = event.codexContext {
+            session.codexToolsInFlight = session.codexToolsInFlight?.filter {
+                $0.value.turnID != context.turnID || $0.value.agentID != context.agentID
+            }
+        }
+
         let previousState = session.state
         let recoversFromModelFailure = canResumeAfterCodexModelFailure(session, from: event)
         if event.type == .modelRequestCompleted,

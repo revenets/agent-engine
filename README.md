@@ -67,7 +67,7 @@ Click the Agent Engine icon in the menu bar → **Settings…**
 
 1. **Agents** — click **Connect** for Claude Code and/or Codex CLI. Your existing config is backed up next to it (`*.agent-engine-backup`) before anything is changed.
    - Codex: after connecting, run `/hooks` inside Codex once and trust the Agent Engine hooks.
-   - For a custom Codex installation, set **Codex executable for plan limits** to the executable in Settings → Agents.
+   - If Codex is not found automatically, use **Codex executable for plan limits** in Settings → Agents to select it. A previously selected path remains visible and can be reset.
    - Agents that were already running pick the hooks up when restarted.
 2. **Editor terminals** — if you run agents in Cursor or VS Code terminals, click **Install** to add the small companion extension, then reload the editor windows. It lets a click jump to the exact window and terminal.
 3. **General** — optionally enable *Launch at login*, turn the floating list or sounds off, or reset the list's position and size.
@@ -80,6 +80,7 @@ Connect from the copy in `/Applications`: hooks point at the app that installed 
 
 - **Move:** drag it anywhere, including next to or over the Dock. The position is remembered.
 - **Resize:** drag any edge or corner; text scales with it.
+- **Several displays:** the list stays on the display you dragged it to. To have it follow you, turn on Settings → *Show the agent widget on the active display*: the list then moves to the display of the window you are working in and keeps its corner there. Dragged onto another display, it stays there until you switch.
 - **Hide:** Settings → *Show floating agent list*. The menu-bar panel shows the same list.
 
 ## Development

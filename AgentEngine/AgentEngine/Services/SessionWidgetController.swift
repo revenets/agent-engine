@@ -6,6 +6,7 @@ import SwiftUI
 final class SessionWidgetController {
     static let alwaysOnTopKey = "widget.alwaysOnTop"
     static let collapsesAutomaticallyKey = "widget.collapsesAutomatically"
+    static let followsActiveDisplayKey = "widget.followsActiveDisplay"
     static let hoverAnimationDuration: TimeInterval = 0.25
     private static let hoverCollapseDelay: Duration = .seconds(10)
     private static let statusRevealDuration: Duration = .seconds(5)
@@ -15,6 +16,9 @@ final class SessionWidgetController {
     static let scaleKey = "widget.scale"
     static let resetPositionNotification = Notification.Name("AgentEngine.resetWidgetPosition")
     private static let frameKey = "widget.frame"
+    private static let placementKey = "widget.placement"
+    /// Catches window switches inside one app and windows moved between displays, which send no notification.
+    private static let activeDisplayCheckInterval: TimeInterval = 1
     private static let margin: CGFloat = 12
     private static let scaleRange: ClosedRange<Double> = 0.75...2
 
@@ -33,6 +37,15 @@ final class SessionWidgetController {
     private var displayedStates: [SessionKey: AgentSessionState]
     /// After the 10-second timeout the list stays collapsed until the pointer leaves and comes back.
     private var collapsedWhileHovered = false
+    /// The display the widget follows. It changes only when the active display does,
+    /// so a widget dragged onto another display stays there until the user switches.
+    private var followedDisplay: CGDirectDisplayID?
+    private var lastActiveDisplay: CGDirectDisplayID?
+    private var activeDisplayTimer: Timer?
+
+    private var followsActiveDisplay: Bool {
+        UserDefaults.standard.bool(forKey: Self.followsActiveDisplayKey)
+    }
 
     private var scale: Double {
         get { UserDefaults.standard.object(forKey: Self.scaleKey) as? Double ?? 1 }
@@ -42,7 +55,8 @@ final class SessionWidgetController {
     init(store: SessionStore, usage: UsageStore) {
         self.store = store
         displayedStates = Self.displayedStates(for: store.sortedSessions)
-        UserDefaults.standard.register(defaults: [Self.alwaysOnTopKey: false, Self.collapsesAutomaticallyKey: false])
+        UserDefaults.standard.register(defaults: [Self.alwaysOnTopKey: false, Self.collapsesAutomaticallyKey: false,
+                                                  Self.followsActiveDisplayKey: false])
 
         panel = NSPanel(contentRect: .zero, styleMask: [.borderless, .nonactivatingPanel],
                         backing: .buffered, defer: true)
@@ -90,6 +104,7 @@ final class SessionWidgetController {
         center.publisher(for: Self.resetPositionNotification)
             .sink { [weak self] _ in
                 UserDefaults.standard.removeObject(forKey: Self.frameKey)
+                UserDefaults.standard.removeObject(forKey: Self.placementKey)
                 UserDefaults.standard.removeObject(forKey: Self.scaleKey)
                 self?.place()
             }
@@ -106,6 +121,33 @@ final class SessionWidgetController {
             .receive(on: RunLoop.main)
             .sink { [weak self] _, alwaysOnTop in self?.updatePanel(alwaysOnTop: alwaysOnTop) }
             .store(in: &cancellables)
+
+        let workspace = NSWorkspace.shared.notificationCenter
+        Publishers.Merge(workspace.publisher(for: NSWorkspace.didActivateApplicationNotification),
+                         workspace.publisher(for: NSWorkspace.activeSpaceDidChangeNotification))
+            .receive(on: RunLoop.main)
+            .sink { [weak self] _ in self?.followActiveDisplay() }
+            .store(in: &cancellables)
+        center.publisher(for: UserDefaults.didChangeNotification)
+            .map { _ in UserDefaults.standard.bool(forKey: Self.followsActiveDisplayKey) }
+            .prepend(UserDefaults.standard.bool(forKey: Self.followsActiveDisplayKey))
+            .removeDuplicates()
+            .dropFirst()
+            .receive(on: RunLoop.main)
+            .sink { [weak self] follows in
+                guard let self else { return }
+                // Turning it off keeps the widget on the display it was last dragged to.
+                followedDisplay = nil
+                lastActiveDisplay = nil
+                if follows { followActiveDisplay() } else { place() }
+            }
+            .store(in: &cancellables)
+        let timer = Timer(timeInterval: Self.activeDisplayCheckInterval, repeats: true) { [weak self] _ in
+            MainActor.assumeIsolated { self?.followActiveDisplay() }
+        }
+        timer.tolerance = Self.activeDisplayCheckInterval / 2
+        RunLoop.main.add(timer, forMode: .common)
+        activeDisplayTimer = timer
     }
 
     private func select(_ session: AgentSession) {
@@ -184,6 +226,7 @@ final class SessionWidgetController {
         let statusChanged = states.contains { displayedStates[$0.key] != $0.value }
         displayedStates = states
 
+        if !panel.isVisible { updateFollowedDisplay() }
         guard !states.isEmpty else {
             lowerPanelTask?.cancel()
             lowerPanelTask = nil
@@ -219,7 +262,32 @@ final class SessionWidgetController {
     }
 
     private func saveFrame() {
-        UserDefaults.standard.set(NSStringFromRect(panel.frame), forKey: Self.frameKey)
+        let frame = panel.frame
+        UserDefaults.standard.set(NSStringFromRect(frame), forKey: Self.frameKey)
+        guard let screen = NSScreen.screen(mostlyShowing: frame) ?? panel.screen else { return }
+        UserDefaults.standard.set(WidgetPlacement(frame: frame, in: screen.widgetArea).dictionary, forKey: Self.placementKey)
+        // The display the widget was dropped on is followed until the active display changes.
+        if followsActiveDisplay { followedDisplay = screen.displayID }
+    }
+
+    // MARK: - Following the active display
+
+    /// Moves the widget when the user starts working on another display.
+    private func followActiveDisplay() {
+        guard panel.isVisible, updateFollowedDisplay() else { return }
+        place()
+    }
+
+    /// Returns whether the display to follow changed.
+    @discardableResult
+    private func updateFollowedDisplay() -> Bool {
+        guard followsActiveDisplay, NSScreen.screens.count > 1, dragStart == nil, resizeStart == nil,
+              let active = ActiveDisplay.current(excluding: panel.windowNumber)?.displayID,
+              active != lastActiveDisplay else { return false }
+        lastActiveDisplay = active
+        guard active != followedDisplay else { return false }
+        followedDisplay = active
+        return true
     }
 
     // MARK: - Hover expansion
@@ -266,25 +334,21 @@ final class SessionWidgetController {
     /// Keeps the corner nearest the screen edge fixed as the widget grows and shrinks.
     private func restingOrigin(for size: CGSize) -> CGPoint? {
         let saved = UserDefaults.standard.string(forKey: Self.frameKey).map(NSRectFromString)
-        let screen = saved.flatMap { rect in NSScreen.screens.first { $0.frame.intersects(rect) } }
-            ?? NSScreen.main
-        guard let screen else { return nil }
-        let visible = screen.visibleFrame
-        // The widget may cover the Dock but not the menu bar.
-        var allowed = screen.frame
-        allowed.size.height = visible.maxY - allowed.minY
+        let savedScreen = saved.flatMap(NSScreen.screen(mostlyShowing:))
+        let followed = followsActiveDisplay ? followedDisplay.flatMap(NSScreen.screen(withDisplayID:)) : nil
+        guard let screen = followed ?? savedScreen ?? NSScreen.main else { return nil }
+        let area = screen.widgetArea
 
-        var origin: CGPoint
-        if let saved {
-            let anchorsTop = saved.midY > visible.midY
-            let anchorsRight = saved.midX > visible.midX
-            origin = CGPoint(x: anchorsRight ? saved.maxX - size.width : saved.minX,
-                             y: anchorsTop ? saved.maxY - size.height : saved.minY)
-        } else {
-            origin = CGPoint(x: visible.maxX - size.width - Self.margin, y: visible.maxY - size.height - Self.margin)
+        // Frames saved before placements existed are converted on their own display.
+        let placement = (UserDefaults.standard.dictionary(forKey: Self.placementKey).flatMap(WidgetPlacement.init(dictionary:)))
+            ?? saved.map { WidgetPlacement(frame: $0, in: (savedScreen ?? screen).widgetArea) }
+        if let placement {
+            return placement.origin(for: size, in: area)
         }
-        origin.x = min(max(origin.x, allowed.minX), allowed.maxX - size.width)
-        origin.y = min(max(origin.y, allowed.minY), allowed.maxY - size.height)
-        return origin
+        let visible = screen.visibleFrame
+        return WidgetPlacement(anchorsRight: true, anchorsTop: true,
+                               horizontalInset: area.maxX - visible.maxX + Self.margin,
+                               verticalInset: area.maxY - visible.maxY + Self.margin)
+            .origin(for: size, in: area)
     }
 }
