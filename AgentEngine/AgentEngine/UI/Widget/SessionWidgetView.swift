@@ -329,8 +329,8 @@ private struct ProviderSessionGroup: View {
 
     /// "Claude" for the default account, "Claude · work" for `~/.claude-work`.
     private var title: String {
-        guard let accountID else { return provider.displayName }
-        return "\(provider.displayName) · \(ClaudeAccounts.displayName(accountID: accountID))"
+        guard provider == .claude, let label = ClaudeAccounts.label(accountID: accountID) else { return provider.displayName }
+        return "\(provider.displayName) · \(label)"
     }
 
     private var showsPlanLimits: Bool {

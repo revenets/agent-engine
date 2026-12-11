@@ -213,6 +213,36 @@
         "uk" : { "stringUnit" : { "state" : "translated", "value" : "Видалити" } }
       }
     },
+    "Claude Code" : {
+      "localizations" : {
+        "de" : { "stringUnit" : { "state" : "translated", "value" : "Claude Code" } },
+        "uk" : { "stringUnit" : { "state" : "translated", "value" : "Claude Code" } }
+      }
+    },
+    "Codex" : {
+      "localizations" : {
+        "de" : { "stringUnit" : { "state" : "translated", "value" : "Codex" } },
+        "uk" : { "stringUnit" : { "state" : "translated", "value" : "Codex" } }
+      }
+    },
+    "Claude Code accounts" : {
+      "localizations" : {
+        "de" : { "stringUnit" : { "state" : "translated", "value" : "Claude-Code-Konten" } },
+        "uk" : { "stringUnit" : { "state" : "translated", "value" : "Акаунти Claude Code" } }
+      }
+    },
+    "Account name" : {
+      "localizations" : {
+        "de" : { "stringUnit" : { "state" : "translated", "value" : "Kontoname" } },
+        "uk" : { "stringUnit" : { "state" : "translated", "value" : "Назва акаунта" } }
+      }
+    },
+    "Each account reports its own usage limits. Names appear in the agent list." : {
+      "localizations" : {
+        "de" : { "stringUnit" : { "state" : "translated", "value" : "Jedes Konto meldet seine eigenen Limits. Die Namen erscheinen in der Agentenliste." } },
+        "uk" : { "stringUnit" : { "state" : "translated", "value" : "Кожен акаунт має власні ліміти. Назви показуються у списку агентів." } }
+      }
+    },
     "Not connected" : {
       "localizations" : {
         "de" : { "stringUnit" : { "state" : "translated", "value" : "Nicht verbunden" } },

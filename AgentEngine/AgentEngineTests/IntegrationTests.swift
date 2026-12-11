@@ -215,7 +215,36 @@ final class HookEventMapperTests: XCTestCase {
         XCTAssertNil(store.sortedSessions.first?.codexApproval)
     }
 
+    func testCodexDeniedCallsDoNotKeepALaterApprovalPending() throws {
+        let store = SessionStore()
+        store.receive(try codexEvent("PreToolUse", at: 1, tool: "Bash", call: "denied"))
+        // Denied tools can have no PostToolUse, while the agent continues sampling.
+        store.receive(try codexEvent("PostModelRequest", at: 2, fields: ["status": "completed"]))
+        XCTAssertTrue(store.sortedSessions.first?.codexToolsInFlight?.isEmpty == true)
+        store.receive(try codexEvent("PreToolUse", at: 3, tool: "Bash", call: "current"))
+        store.receive(try codexEvent("PermissionRequest", at: 4, tool: "Bash"))
+        XCTAssertEqual(store.sortedSessions.first?.codexApproval?.toolIDs, ["current"])
+        store.receive(try codexEvent("PostToolUse", at: 5, tool: "Bash", call: "current"))
+        XCTAssertEqual(store.sortedSessions.first?.state, .running)
+    }
+
+    func testCodexWorkerSamplingDoesNotDiscardMainApprovalCandidates() throws {
+        let store = SessionStore()
+        store.receive(try codexEvent("PreToolUse", at: 1, tool: "Bash", call: "main"))
+        store.receive(try codexEvent("PostModelRequest", at: 2, fields: ["status": "completed", "agent_id": "worker"]))
+        store.receive(try codexEvent("PermissionRequest", at: 3, tool: "Bash"))
+        XCTAssertEqual(store.sortedSessions.first?.codexApproval?.toolIDs, ["main"])
+    }
+
     func testCodexStopClearsApprovalOnlyForTheFinishedTurn() throws {
+        let defaults = UserDefaults.standard
+        let key = AlertSoundPlayer.codexApprovalsEnabledKey
+        let previous = defaults.object(forKey: key)
+        defer {
+            if let previous { defaults.set(previous, forKey: key) }
+            else { defaults.removeObject(forKey: key) }
+        }
+        defaults.set(true, forKey: key)
         let store = SessionStore()
         var alerts: [AgentSessionState] = []
         store.onStateChange = { alerts.append($0) }
@@ -676,6 +705,46 @@ final class HookConfiguratorTests: XCTestCase {
         XCTAssertEqual(commands(try read(configurator.configURL), event: "Stop"), [custom])
     }
 
+    func testConnectWritesThroughSymlinkedSettingsOfAnotherAccount() throws {
+        let work = home.appendingPathComponent(".claude-work", isDirectory: true)
+        try FileManager.default.createDirectory(at: work, withIntermediateDirectories: true)
+        let shared = home.appendingPathComponent(".claude/settings.json")
+        try write(["model": "opus"], to: shared)
+        let link = work.appendingPathComponent("settings.json")
+        try FileManager.default.createSymbolicLink(at: link, withDestinationURL: shared)
+
+        let configurator = HookConfigurator.claude(configDirectory: work,
+                                                   executablePath: "/Applications/AgentEngine.app/Contents/MacOS/AgentEngine")
+        try configurator.connect()
+
+        XCTAssertNotNil(try? FileManager.default.destinationOfSymbolicLink(atPath: link.path))
+        XCTAssertEqual(try read(shared)["model"] as? String, "opus")
+        XCTAssertEqual(configurator.status(), .connected)
+    }
+
+    func testAddingAccountSkipsDefaultAndDuplicates() {
+        let home = URL(fileURLWithPath: "/Users/me")
+        let work = ClaudeAccount(configDir: "/Users/me/.claude-work", name: "Work")
+        var accounts = ClaudeAccounts.adding(ClaudeAccount(configDir: "/Users/me/.claude", name: ""), to: [], home: home)
+        XCTAssertTrue(accounts.isEmpty)
+        accounts = ClaudeAccounts.adding(work, to: accounts, home: home)
+        accounts = ClaudeAccounts.adding(work, to: accounts, home: home)
+        XCTAssertEqual(accounts, [work])
+        XCTAssertEqual(work.launchCommand, "CLAUDE_CONFIG_DIR=/Users/me/.claude-work claude")
+    }
+
+    func testDiscoverFindsSiblingAccountFoldersAndHonoursDismissal() throws {
+        let work = home.appendingPathComponent(".claude-work", isDirectory: true)
+        try FileManager.default.createDirectory(at: work, withIntermediateDirectories: true)
+        try Data("{}".utf8).write(to: work.appendingPathComponent(".claude.json"))
+        try FileManager.default.createDirectory(at: home.appendingPathComponent(".claude-empty"), withIntermediateDirectories: true)
+        let defaults = UserDefaults(suiteName: UUID().uuidString)!
+
+        XCTAssertEqual(ClaudeAccounts.discover(home: home, defaults: defaults).map(\.configDir), [work.path])
+        ClaudeAccounts.dismiss(ClaudeAccount(configDir: work.path, name: ""), defaults: defaults)
+        XCTAssertTrue(ClaudeAccounts.discover(home: home, defaults: defaults).isEmpty)
+    }
+
     private func makeClaude() -> HookConfigurator {
         .claude(home: home, executablePath: "/Applications/AgentEngine.app/Contents/MacOS/AgentEngine")
     }
@@ -704,34 +773,6 @@ final class EventInboxTests: XCTestCase {
         let payload: [String: Any] = ["session_id": "s", "cwd": "/tmp/p", "hook_event_name": "Stop"]
         let later = try XCTUnwrap(mapper.event(from: payload, terminal: nil, now: Date(timeIntervalSince1970: 1_700_000_200)))
         let earlier = try XCTUnwrap(mapper.event(from: payload, terminal: nil, now: Date(timeIntervalSince1970: 1_700_000_100)))
-
-    func testConnectWritesThroughSymlinkedSettingsOfAnotherAccount() throws {
-        let work = home.appendingPathComponent(".claude-work", isDirectory: true)
-        try FileManager.default.createDirectory(at: work, withIntermediateDirectories: true)
-        let shared = home.appendingPathComponent(".claude/settings.json")
-        try write(["model": "opus"], to: shared)
-        let link = work.appendingPathComponent("settings.json")
-        try FileManager.default.createSymbolicLink(at: link, withDestinationURL: shared)
-
-        let configurator = HookConfigurator.claude(configDirectory: work,
-                                                   executablePath: "/Applications/AgentEngine.app/Contents/MacOS/AgentEngine")
-        try configurator.connect()
-
-        XCTAssertNotNil(try? FileManager.default.destinationOfSymbolicLink(atPath: link.path))
-        XCTAssertEqual(try read(shared)["model"] as? String, "opus")
-        XCTAssertEqual(configurator.status(), .connected)
-    }
-
-    func testAddingAccountSkipsDefaultAndDuplicates() {
-        let home = URL(fileURLWithPath: "/Users/me")
-        let work = ClaudeAccount(configDir: "/Users/me/.claude-work", name: "Work")
-        var accounts = ClaudeAccounts.adding(ClaudeAccount(configDir: "/Users/me/.claude", name: ""), to: [], home: home)
-        XCTAssertTrue(accounts.isEmpty)
-        accounts = ClaudeAccounts.adding(work, to: accounts, home: home)
-        accounts = ClaudeAccounts.adding(work, to: accounts, home: home)
-        XCTAssertEqual(accounts, [work])
-        XCTAssertEqual(work.launchCommand, "CLAUDE_CONFIG_DIR=/Users/me/.claude-work claude")
-    }
 
         try inbox.write(later)
         try inbox.write(earlier)
@@ -1150,6 +1191,29 @@ final class UsageTests: XCTestCase {
         XCTAssertEqual(withWindow.contextPercent(for: codex).map { Int($0.rounded()) }, 1)
     }
 
+    func testClaudeAccountsKeepSeparatePlanLimits() throws {
+        let directory = FileManager.default.temporaryDirectory.appendingPathComponent(UUID().uuidString, isDirectory: true)
+        defer { try? FileManager.default.removeItem(at: directory) }
+        let files = UsageDirectory(directory: directory)
+        let soon = SessionUsage.Window(usedPercent: 10, resetsAt: .now.addingTimeInterval(3600))
+        let later = SessionUsage.Window(usedPercent: 80, resetsAt: .now.addingTimeInterval(7200))
+        try files.write(SessionUsage(providerID: .claude, sessionID: "p", fiveHour: soon, sevenDay: nil))
+        try files.write(SessionUsage(providerID: .claude, sessionID: "w", fiveHour: later, sevenDay: nil,
+                                     accountID: "claude-work"))
+        let store = UsageStore(directory: files, codexContextWindow: { _ in nil })
+        store.reload()
+
+        XCTAssertEqual(store.limitText(for: SessionKey(providerID: .claude, externalSessionID: "p")), "5h 10%")
+        XCTAssertEqual(store.limitText(for: SessionKey(providerID: .claude, externalSessionID: "w")), "5h 80%")
+    }
+
+    func testClaudeAccountIDFollowsConfigDirectory() {
+        let home = URL(fileURLWithPath: "/Users/me")
+        XCTAssertNil(UsageReport.accountID(configDir: nil, home: home))
+        XCTAssertNil(UsageReport.accountID(configDir: "/Users/me/.claude", home: home))
+        XCTAssertEqual(UsageReport.accountID(configDir: "/Users/me/.claude-work", home: home), "claude-work")
+    }
+
     func testAStaleSessionCannotLowerPlanLimitsForTheSameWindow() throws {
         let directory = FileManager.default.temporaryDirectory.appendingPathComponent(UUID().uuidString, isDirectory: true)
         defer { try? FileManager.default.removeItem(at: directory) }
@@ -1179,29 +1243,6 @@ final class UsageTests: XCTestCase {
         store.reload()
         XCTAssertEqual(store.limitText(for: live), "5h 3%")
         XCTAssertNil(store.countdownText(for: live))
-    func testClaudeAccountsKeepSeparatePlanLimits() throws {
-        let directory = FileManager.default.temporaryDirectory.appendingPathComponent(UUID().uuidString, isDirectory: true)
-        defer { try? FileManager.default.removeItem(at: directory) }
-        let files = UsageDirectory(directory: directory)
-        let soon = SessionUsage.Window(usedPercent: 10, resetsAt: .now.addingTimeInterval(3600))
-        let later = SessionUsage.Window(usedPercent: 80, resetsAt: .now.addingTimeInterval(7200))
-        try files.write(SessionUsage(providerID: .claude, sessionID: "p", fiveHour: soon, sevenDay: nil))
-        try files.write(SessionUsage(providerID: .claude, sessionID: "w", fiveHour: later, sevenDay: nil,
-                                     accountID: "claude-work"))
-        let store = UsageStore(directory: files, codexContextWindow: { _ in nil })
-        store.reload()
-
-        XCTAssertEqual(store.limitText(for: SessionKey(providerID: .claude, externalSessionID: "p")), "5h 10%")
-        XCTAssertEqual(store.limitText(for: SessionKey(providerID: .claude, externalSessionID: "w")), "5h 80%")
-    }
-
-    func testClaudeAccountIDFollowsConfigDirectory() {
-        let home = URL(fileURLWithPath: "/Users/me")
-        XCTAssertNil(UsageReport.accountID(configDir: nil, home: home))
-        XCTAssertNil(UsageReport.accountID(configDir: "/Users/me/.claude", home: home))
-        XCTAssertEqual(UsageReport.accountID(configDir: "/Users/me/.claude-work", home: home), "claude-work")
-    }
-
         XCTAssertEqual(store.sevenDayText(for: stale), "7d 31%")
     }
 

@@ -114,7 +114,7 @@ final class SessionStore: ObservableObject {
         
         let key = SessionKey(providerID: event.providerID, externalSessionID: event.externalSessionID)
         if event.type == .modelRequestCompleted,
-           sessions[key]?.state != .approvalRequired, sessions[key]?.state != .failed { return }
+           sessions[key] == nil { return }
 
         if event.type == .backgroundActivity {
             guard let session = sessions[key], event.timestamp >= session.createdAt else { return }

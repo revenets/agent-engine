@@ -36,21 +36,29 @@ struct SettingsView: View {
         panel.message = language.string("Choose the account's config folder (CLAUDE_CONFIG_DIR), for example ~/.claude-work")
         guard panel.runModal() == .OK, let url = panel.url else { return }
         let account = ClaudeAccount(configDir: url.path, name: "")
+        UserDefaults.standard.set((UserDefaults.standard.stringArray(forKey: ClaudeAccounts.dismissedKey) ?? [])
+            .filter { $0 != url.path }, forKey: ClaudeAccounts.dismissedKey)
         let updated = ClaudeAccounts.adding(account, to: ClaudeAccounts.load())
         ClaudeAccounts.save(updated)
         accounts = ClaudeAccounts.all()
     }
 
     private func rename(_ account: ClaudeAccount, to name: String) {
+        ClaudeAccounts.setName(name, for: account)
+        accounts = ClaudeAccounts.all()
+    }
+
+    /// Picks up `~/.claude-*` folders so a second account shows up without being added by hand.
+    private func discoverAccounts() {
         var stored = ClaudeAccounts.load()
-        guard let index = stored.firstIndex(where: { $0.id == account.id }) else { return }
-        stored[index].name = name
+        for account in ClaudeAccounts.discover() { stored = ClaudeAccounts.adding(account, to: stored) }
         ClaudeAccounts.save(stored)
         accounts = ClaudeAccounts.all()
     }
 
     private func remove(_ account: ClaudeAccount) {
         try? HookConfigurator.claude(configDirectory: account.url).disconnect()
+        ClaudeAccounts.dismiss(account)
         ClaudeAccounts.save(ClaudeAccounts.load().filter { $0.id != account.id })
         accounts = ClaudeAccounts.all()
     }
@@ -63,7 +71,46 @@ struct SettingsView: View {
         AppLanguage(rawValue: languageCode) ?? .system
     }
 
+    private enum Tab: String, CaseIterable, Identifiable {
+        case general = "General", claude = "Claude Code", codex = "Codex", editors = "Editor terminals"
+        var id: String { rawValue }
+        var icon: String {
+            switch self {
+            case .general: "gearshape"
+            case .claude: "person.2"
+            case .codex: "terminal"
+            case .editors: "curlybraces"
+            }
+        }
+    }
+
+    @State private var tab = Tab.general
+
     var body: some View {
+        HStack(spacing: 0) {
+            List(Tab.allCases, selection: $tab) { item in
+                Label(language.string(item.rawValue), systemImage: item.icon).tag(item)
+            }
+            .listStyle(.sidebar)
+            .frame(width: 180)
+            Divider()
+            Group {
+                switch tab {
+                case .general: generalTab
+                case .claude: claudeTab
+                case .codex: codexTab
+                case .editors: editorsTab
+                }
+            }
+            .formStyle(.grouped)
+        }
+        .frame(width: 780, height: 560)
+        .onAppear(perform: discoverAccounts)
+        .background(SettingsSpaceAnchor())
+        .alert(language.string("Choose an executable Codex file."), isPresented: $invalidCodexExecutable) {}
+    }
+
+    private var generalTab: some View {
         Form {
             Section {
                 Picker(language.string("Language"), selection: languageSelection) {
@@ -133,15 +180,8 @@ struct SettingsView: View {
                 Text(verbatim: language.string("General"))
             }
             
+
             Section {
-                ForEach(accounts) { account in
-                    ClaudeAccountRow(account: account, language: language,
-                                     onRename: { rename(account, to: $0) },
-                                     onRemove: account.accountID() == nil ? nil : { remove(account) })
-                }
-                Button(language.string("Add Claude account…")) { addAccount() }
-                IntegrationRow(title: "Codex CLI", configurator: .codex(), language: language,
-                               note: language.string("After connecting, run /hooks in Codex once and trust the Agent Engine hooks."))
                 Toggle(isOn: $handoffsEnabled) {
                     VStack(alignment: .leading, spacing: 3) {
                         Text(verbatim: language.string("Handoff notes"))
@@ -169,6 +209,41 @@ struct SettingsView: View {
                     Text(verbatim: language.string("If an agent is already running, reload skills in Claude or restart Codex."))
                         .font(.caption).foregroundStyle(.secondary)
                 }
+            } header: {
+                Text(verbatim: language.string("Handoff notes"))
+            }
+        }
+    }
+
+    private var claudeTab: some View {
+        Form {
+            Section {
+                ForEach(accounts) { account in
+                    ClaudeAccountRow(account: account, language: language,
+                                     onRename: { rename(account, to: $0) },
+                                     onRemove: account.accountID() == nil ? nil : { remove(account) })
+                }
+                Button(language.string("Add Claude account…")) { addAccount() }
+            } header: {
+                Text(verbatim: language.string("Claude Code accounts"))
+            } footer: {
+                VStack(alignment: .leading, spacing: 4) {
+                    Text(verbatim: language.string("Each account reports its own usage limits. Names appear in the agent list."))
+                    if !isInstalled {
+                        Text(verbatim: language.string("This copy runs from %@. Hooks point at the app that connects them, so connect from the copy installed in /Applications.", Bundle.main.bundlePath))
+                            .foregroundStyle(.orange)
+                    }
+                }
+                .font(.caption)
+            }
+        }
+    }
+
+    private var codexTab: some View {
+        Form {
+            Section {
+                IntegrationRow(title: "Codex CLI", configurator: .codex(), language: language,
+                               note: language.string("After connecting, run /hooks in Codex once and trust the Agent Engine hooks."))
                 if !codexExecutablePath.isEmpty || CodexRateLimits.executable(configuredPath: nil) == nil {
                     LabeledContent {
                         if !codexExecutablePath.isEmpty {
@@ -187,15 +262,13 @@ struct SettingsView: View {
                     }
                 }
             } header: {
-                Text(verbatim: language.string("Agents"))
-            } footer: {
-                if !isInstalled {
-                    Text(verbatim: language.string("This copy runs from %@. Hooks point at the app that connects them, so connect from the copy installed in /Applications.", Bundle.main.bundlePath))
-                        .font(.caption)
-                        .foregroundStyle(.orange)
-                }
+                Text(verbatim: "Codex CLI")
             }
-            
+        }
+    }
+
+    private var editorsTab: some View {
+        Form {
             Section {
                 ForEach(EditorBridge.Editor.allCases.filter { $0.applicationURL != nil }) { editor in
                     EditorBridgeRow(editor: editor, language: language)
@@ -208,11 +281,6 @@ struct SettingsView: View {
                     .foregroundStyle(.secondary)
             }
         }
-        .formStyle(.grouped)
-        .frame(width: 560)
-        .fixedSize(horizontal: false, vertical: true)
-        .background(SettingsSpaceAnchor())
-        .alert(language.string("Choose an executable Codex file."), isPresented: $invalidCodexExecutable) {}
     }
 
     private func chooseCodexExecutable() {
@@ -320,28 +388,30 @@ private struct ClaudeAccountRow: View {
     }
 
     var body: some View {
-        VStack(alignment: .leading, spacing: 4) {
+        VStack(alignment: .leading, spacing: 6) {
             IntegrationRow(title: title, configurator: .claude(configDirectory: account.url), language: language)
-            if onRemove != nil {
-                HStack {
-                    TextField(language.string("Name"), text: $name)
-                        .textFieldStyle(.roundedBorder)
-                        .frame(maxWidth: 160)
-                        .onSubmit { onRename(name) }
-                    Button(language.string("Copy launch command")) {
-                        NSPasteboard.general.clearContents()
-                        NSPasteboard.general.setString(account.launchCommand, forType: .string)
-                    }
-                    Spacer()
-                    Button(language.string("Remove"), role: .destructive) { onRemove?() }
+            HStack {
+                TextField(language.string("Name"), text: $name, prompt: Text(verbatim: language.string("Account name")))
+                    .textFieldStyle(.roundedBorder)
+                    .frame(maxWidth: 200)
+                    .onSubmit { onRename(name) }
+                    .onChange(of: name) { _, value in onRename(value) }
+                Button(language.string("Copy launch command")) {
+                    NSPasteboard.general.clearContents()
+                    NSPasteboard.general.setString(account.launchCommand, forType: .string)
+                }
+                Spacer()
+                if let onRemove {
+                    Button(language.string("Remove"), role: .destructive, action: onRemove)
                 }
             }
         }
+        .padding(.vertical, 2)
     }
 
     private var title: String {
-        guard let id = account.accountID() else { return "Claude Code" }
-        return "Claude Code · \(ClaudeAccounts.displayName(accountID: id))"
+        let label = ClaudeAccounts.label(accountID: account.accountID())
+        return label.map { "Claude Code · \($0)" } ?? "Claude Code"
     }
 }
 
