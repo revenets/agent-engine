@@ -35,7 +35,8 @@ final class AppServices {
         #endif
         guard !isRunningTests else { return }
 
-        for configurator in [HookConfigurator.claude(), .codex()] where configurator.status() == .outdated {
+        let claudeConfigurators = ClaudeAccounts.all().map { HookConfigurator.claude(configDirectory: $0.url) }
+        for configurator in claudeConfigurators + [.codex()] where configurator.status() == .outdated {
             do {
                 try configurator.connect()
             } catch {

@@ -24,7 +24,37 @@ struct SettingsView: View {
     @State private var launchAtLoginError: String?
     @State private var invalidCodexExecutable = false
     @State private var handoffError: String?
+    @State private var accounts = ClaudeAccounts.all()
     
+    private func addAccount() {
+        let panel = NSOpenPanel()
+        panel.canChooseFiles = false
+        panel.canChooseDirectories = true
+        panel.canCreateDirectories = true
+        panel.showsHiddenFiles = true
+        panel.directoryURL = FileManager.default.homeDirectoryForCurrentUser
+        panel.message = language.string("Choose the account's config folder (CLAUDE_CONFIG_DIR), for example ~/.claude-work")
+        guard panel.runModal() == .OK, let url = panel.url else { return }
+        let account = ClaudeAccount(configDir: url.path, name: "")
+        let updated = ClaudeAccounts.adding(account, to: ClaudeAccounts.load())
+        ClaudeAccounts.save(updated)
+        accounts = ClaudeAccounts.all()
+    }
+
+    private func rename(_ account: ClaudeAccount, to name: String) {
+        var stored = ClaudeAccounts.load()
+        guard let index = stored.firstIndex(where: { $0.id == account.id }) else { return }
+        stored[index].name = name
+        ClaudeAccounts.save(stored)
+        accounts = ClaudeAccounts.all()
+    }
+
+    private func remove(_ account: ClaudeAccount) {
+        try? HookConfigurator.claude(configDirectory: account.url).disconnect()
+        ClaudeAccounts.save(ClaudeAccounts.load().filter { $0.id != account.id })
+        accounts = ClaudeAccounts.all()
+    }
+
     private var isInstalled: Bool {
         Bundle.main.bundlePath.hasPrefix("/Applications/")
     }
@@ -104,7 +134,12 @@ struct SettingsView: View {
             }
             
             Section {
-                IntegrationRow(title: "Claude Code", configurator: .claude(), language: language)
+                ForEach(accounts) { account in
+                    ClaudeAccountRow(account: account, language: language,
+                                     onRename: { rename(account, to: $0) },
+                                     onRemove: account.accountID() == nil ? nil : { remove(account) })
+                }
+                Button(language.string("Add Claude account…")) { addAccount() }
                 IntegrationRow(title: "Codex CLI", configurator: .codex(), language: language,
                                note: language.string("After connecting, run /hooks in Codex once and trust the Agent Engine hooks."))
                 Toggle(isOn: $handoffsEnabled) {
@@ -264,6 +299,49 @@ private struct EditorBridgeRow: View {
                 message = error.localizedDescription
             }
         }
+    }
+}
+
+/// One Claude account: connect its hooks, name it, and copy the command that starts it.
+private struct ClaudeAccountRow: View {
+    let account: ClaudeAccount
+    let language: AppLanguage
+    let onRename: (String) -> Void
+    let onRemove: (() -> Void)?
+
+    @State private var name: String
+
+    init(account: ClaudeAccount, language: AppLanguage, onRename: @escaping (String) -> Void, onRemove: (() -> Void)?) {
+        self.account = account
+        self.language = language
+        self.onRename = onRename
+        self.onRemove = onRemove
+        _name = State(initialValue: account.name)
+    }
+
+    var body: some View {
+        VStack(alignment: .leading, spacing: 4) {
+            IntegrationRow(title: title, configurator: .claude(configDirectory: account.url), language: language)
+            if onRemove != nil {
+                HStack {
+                    TextField(language.string("Name"), text: $name)
+                        .textFieldStyle(.roundedBorder)
+                        .frame(maxWidth: 160)
+                        .onSubmit { onRename(name) }
+                    Button(language.string("Copy launch command")) {
+                        NSPasteboard.general.clearContents()
+                        NSPasteboard.general.setString(account.launchCommand, forType: .string)
+                    }
+                    Spacer()
+                    Button(language.string("Remove"), role: .destructive) { onRemove?() }
+                }
+            }
+        }
+    }
+
+    private var title: String {
+        guard let id = account.accountID() else { return "Claude Code" }
+        return "Claude Code · \(ClaudeAccounts.displayName(accountID: id))"
     }
 }
 

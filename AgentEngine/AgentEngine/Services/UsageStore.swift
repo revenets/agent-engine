@@ -69,7 +69,19 @@ final class UsageStore: ObservableObject {
 
     /// Account-wide plan limits per provider. Sessions report snapshots of the same windows,
     /// and a quiet session can keep writing an older percentage after another has seen more use.
-    @Published private(set) var planLimits: [ProviderID: SessionUsage] = [:]
+    @Published private(set) var planLimits: [LimitScope: SessionUsage] = [:]
+
+    /// Plan limits belong to one account of one provider.
+    struct LimitScope: Hashable {
+        let providerID: ProviderID
+        let accountID: String?
+    }
+
+    func scope(for key: SessionKey) -> LimitScope {
+        LimitScope(providerID: key.providerID, accountID: sessions[key]?.accountID)
+    }
+
+    func accountID(for key: SessionKey) -> String? { sessions[key]?.accountID }
 
     private let directory: UsageDirectory
     /// Codex model slug to context-window size. Nil when that model's window is unknown.
@@ -100,10 +112,10 @@ final class UsageStore: ObservableObject {
     func reload(now: Date = .now) {
         let reports = directory.readAll(maxAge: SessionStore.sessionLifetime, now: now)
         let updatedSessions = Dictionary(reports.map { ($0.usage.key, $0.usage) }, uniquingKeysWith: { $1 })
-        var updatedLimits: [ProviderID: SessionUsage] = [:]
+        var updatedLimits: [LimitScope: SessionUsage] = [:]
         for report in reports where report.usage.planLimitText(now: now) != nil {
-            let provider = report.usage.providerID
-            updatedLimits[provider] = Self.mergedPlanLimits(updatedLimits[provider], report.usage)
+            let scope = LimitScope(providerID: report.usage.providerID, accountID: report.usage.accountID)
+            updatedLimits[scope] = Self.mergedPlanLimits(updatedLimits[scope], report.usage)
         }
         if updatedSessions != sessions { sessions = updatedSessions }
         if updatedLimits != planLimits { planLimits = updatedLimits }
@@ -116,12 +128,12 @@ final class UsageStore: ObservableObject {
 
     /// The provider's 5-hour window, shown next to the session's status.
     func limitText(for key: SessionKey, now: Date = .now) -> String? {
-        planLimits[key.providerID]?.fiveHourText(now: now)
+        planLimits[scope(for: key)]?.fiveHourText(now: now)
     }
 
     /// Time until the provider's 5-hour window resets, once Claude is wrapping the turn up.
     func countdownText(for key: SessionKey, now: Date = .now) -> String? {
-        planLimits[key.providerID]?.fiveHourCountdown(now: now)
+        planLimits[scope(for: key)]?.fiveHourCountdown(now: now)
     }
 
     /// The session's own context plus the provider's 7-day window, e.g. "61% context · 7d 69%".
@@ -149,12 +161,12 @@ final class UsageStore: ObservableObject {
 
     /// The provider's 7-day window. The same for every session of that provider.
     func sevenDayText(for key: SessionKey, now: Date = .now) -> String? {
-        planLimits[key.providerID]?.sevenDayText(now: now)
+        planLimits[scope(for: key)]?.sevenDayText(now: now)
     }
 
     /// Claude's weekly Fable window. The same for every Claude session.
     func fableText(for key: SessionKey, now: Date = .now) -> String? {
-        planLimits[key.providerID]?.fableText(now: now)
+        planLimits[scope(for: key)]?.fableText(now: now)
     }
 
     /// One window per provider. The same reset time keeps the higher percentage, because usage

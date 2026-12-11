@@ -56,10 +56,13 @@ nonisolated struct HookConfigurator {
     var backupURL: URL { configURL.appendingPathExtension("agent-engine-backup") }
 
     static func claude(home: URL = FileManager.default.homeDirectoryForCurrentUser,
+                       configDirectory: URL? = nil,
                        executablePath: String = Bundle.main.executablePath ?? "") -> HookConfigurator {
-        HookConfigurator(
+        // A settings.json shared between accounts is often a symlink; write through it, not over it.
+        let directory = configDirectory ?? home.appendingPathComponent(".claude", isDirectory: true)
+        return HookConfigurator(
             providerID: .claude,
-            configURL: home.appendingPathComponent(".claude/settings.json"),
+            configURL: directory.appendingPathComponent("settings.json").resolvingSymlinksInPath(),
             executablePath: executablePath,
             events: [
                 HookEvent(name: "SessionStart"),

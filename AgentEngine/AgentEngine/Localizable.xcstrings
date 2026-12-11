@@ -183,6 +183,36 @@
         "uk" : { "stringUnit" : { "state" : "translated", "value" : "Запускати під час входу" } }
       }
     },
+    "Add Claude account…" : {
+      "localizations" : {
+        "de" : { "stringUnit" : { "state" : "translated", "value" : "Claude-Konto hinzufügen…" } },
+        "uk" : { "stringUnit" : { "state" : "translated", "value" : "Додати акаунт Claude…" } }
+      }
+    },
+    "Choose the account's config folder (CLAUDE_CONFIG_DIR), for example ~/.claude-work" : {
+      "localizations" : {
+        "de" : { "stringUnit" : { "state" : "translated", "value" : "Konfigurationsordner des Kontos (CLAUDE_CONFIG_DIR) wählen, z. B. ~/.claude-work" } },
+        "uk" : { "stringUnit" : { "state" : "translated", "value" : "Оберіть теку конфігурації акаунта (CLAUDE_CONFIG_DIR), наприклад ~/.claude-work" } }
+      }
+    },
+    "Name" : {
+      "localizations" : {
+        "de" : { "stringUnit" : { "state" : "translated", "value" : "Name" } },
+        "uk" : { "stringUnit" : { "state" : "translated", "value" : "Назва" } }
+      }
+    },
+    "Copy launch command" : {
+      "localizations" : {
+        "de" : { "stringUnit" : { "state" : "translated", "value" : "Startbefehl kopieren" } },
+        "uk" : { "stringUnit" : { "state" : "translated", "value" : "Копіювати команду запуску" } }
+      }
+    },
+    "Remove" : {
+      "localizations" : {
+        "de" : { "stringUnit" : { "state" : "translated", "value" : "Entfernen" } },
+        "uk" : { "stringUnit" : { "state" : "translated", "value" : "Видалити" } }
+      }
+    },
     "Not connected" : {
       "localizations" : {
         "de" : { "stringUnit" : { "state" : "translated", "value" : "Nicht verbunden" } },

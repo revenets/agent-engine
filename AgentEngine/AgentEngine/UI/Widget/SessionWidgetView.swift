@@ -195,24 +195,25 @@ extension AgentSessionState {
     }
 }
 
-/// One provider's sessions, in the order they were given. Every provider is its own section.
+/// One provider account's sessions, in the order they were given. Every account is its own section.
 struct SessionGroups {
     struct Group: Identifiable {
         let providerID: ProviderID
+        let accountID: String?
         let sessions: [AgentSession]
-        var id: String { providerID.rawValue }
+        var id: String { "\(providerID.rawValue)/\(accountID ?? "")" }
     }
 
-    static func make(from sessions: [AgentSession]) -> [Group] {
-        var order: [ProviderID] = []
-        var buckets: [ProviderID: [AgentSession]] = [:]
+    static func make(from sessions: [AgentSession], accountID: (SessionKey) -> String? = { _ in nil }) -> [Group] {
+        struct Key: Hashable { let provider: ProviderID; let account: String? }
+        var order: [Key] = []
+        var buckets: [Key: [AgentSession]] = [:]
         for session in sessions {
-            if buckets[session.id.providerID] == nil {
-                order.append(session.id.providerID)
-            }
-            buckets[session.id.providerID, default: []].append(session)
+            let key = Key(provider: session.id.providerID, account: accountID(session.id))
+            if buckets[key] == nil { order.append(key) }
+            buckets[key, default: []].append(session)
         }
-        return order.map { Group(providerID: $0, sessions: buckets[$0] ?? []) }
+        return order.map { Group(providerID: $0.provider, accountID: $0.account, sessions: buckets[$0] ?? []) }
     }
 }
 
@@ -232,9 +233,10 @@ struct SessionListView: View {
 
     var body: some View {
         VStack(alignment: .leading, spacing: 6 * scale) {
-            ForEach(SessionGroups.make(from: sessions)) { group in
+            ForEach(SessionGroups.make(from: sessions, accountID: usage.accountID(for:))) { group in
                 ProviderSessionGroup(
                     sessions: group.sessions,
+                    accountID: group.accountID,
                     now: now,
                     limitText: usage.limitText(for: group.sessions[0].id, now: now),
                     countdownText: usage.countdownText(for: group.sessions[0].id, now: now),
@@ -267,6 +269,7 @@ struct SessionListView: View {
 /// Icon and account-wide limits once, then one line per project with its own status and context.
 private struct ProviderSessionGroup: View {
     let sessions: [AgentSession]
+    var accountID: String?
     var now: Date
     var limitText: String?
     var countdownText: String?
@@ -307,7 +310,7 @@ private struct ProviderSessionGroup: View {
     private var header: some View {
         HStack(spacing: 10 * scale) {
             ProviderIcon(provider: provider)
-            Text(provider.displayName)
+            Text(title)
                 .font(.system(size: 12 * scale, weight: .semibold))
                 .lineLimit(1)
             Spacer(minLength: 8 * scale)
@@ -322,6 +325,12 @@ private struct ProviderSessionGroup: View {
         .padding(.horizontal, 8 * scale)
         .padding(.vertical, 2 * scale)
         .accessibilityElement(children: .combine)
+    }
+
+    /// "Claude" for the default account, "Claude · work" for `~/.claude-work`.
+    private var title: String {
+        guard let accountID else { return provider.displayName }
+        return "\(provider.displayName) · \(ClaudeAccounts.displayName(accountID: accountID))"
     }
 
     private var showsPlanLimits: Bool {

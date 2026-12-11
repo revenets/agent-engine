@@ -705,6 +705,34 @@ final class EventInboxTests: XCTestCase {
         let later = try XCTUnwrap(mapper.event(from: payload, terminal: nil, now: Date(timeIntervalSince1970: 1_700_000_200)))
         let earlier = try XCTUnwrap(mapper.event(from: payload, terminal: nil, now: Date(timeIntervalSince1970: 1_700_000_100)))
 
+    func testConnectWritesThroughSymlinkedSettingsOfAnotherAccount() throws {
+        let work = home.appendingPathComponent(".claude-work", isDirectory: true)
+        try FileManager.default.createDirectory(at: work, withIntermediateDirectories: true)
+        let shared = home.appendingPathComponent(".claude/settings.json")
+        try write(["model": "opus"], to: shared)
+        let link = work.appendingPathComponent("settings.json")
+        try FileManager.default.createSymbolicLink(at: link, withDestinationURL: shared)
+
+        let configurator = HookConfigurator.claude(configDirectory: work,
+                                                   executablePath: "/Applications/AgentEngine.app/Contents/MacOS/AgentEngine")
+        try configurator.connect()
+
+        XCTAssertNotNil(try? FileManager.default.destinationOfSymbolicLink(atPath: link.path))
+        XCTAssertEqual(try read(shared)["model"] as? String, "opus")
+        XCTAssertEqual(configurator.status(), .connected)
+    }
+
+    func testAddingAccountSkipsDefaultAndDuplicates() {
+        let home = URL(fileURLWithPath: "/Users/me")
+        let work = ClaudeAccount(configDir: "/Users/me/.claude-work", name: "Work")
+        var accounts = ClaudeAccounts.adding(ClaudeAccount(configDir: "/Users/me/.claude", name: ""), to: [], home: home)
+        XCTAssertTrue(accounts.isEmpty)
+        accounts = ClaudeAccounts.adding(work, to: accounts, home: home)
+        accounts = ClaudeAccounts.adding(work, to: accounts, home: home)
+        XCTAssertEqual(accounts, [work])
+        XCTAssertEqual(work.launchCommand, "CLAUDE_CONFIG_DIR=/Users/me/.claude-work claude")
+    }
+
         try inbox.write(later)
         try inbox.write(earlier)
         try Data("garbage".utf8).write(to: directory.appendingPathComponent("broken.json"))
@@ -1151,6 +1179,29 @@ final class UsageTests: XCTestCase {
         store.reload()
         XCTAssertEqual(store.limitText(for: live), "5h 3%")
         XCTAssertNil(store.countdownText(for: live))
+    func testClaudeAccountsKeepSeparatePlanLimits() throws {
+        let directory = FileManager.default.temporaryDirectory.appendingPathComponent(UUID().uuidString, isDirectory: true)
+        defer { try? FileManager.default.removeItem(at: directory) }
+        let files = UsageDirectory(directory: directory)
+        let soon = SessionUsage.Window(usedPercent: 10, resetsAt: .now.addingTimeInterval(3600))
+        let later = SessionUsage.Window(usedPercent: 80, resetsAt: .now.addingTimeInterval(7200))
+        try files.write(SessionUsage(providerID: .claude, sessionID: "p", fiveHour: soon, sevenDay: nil))
+        try files.write(SessionUsage(providerID: .claude, sessionID: "w", fiveHour: later, sevenDay: nil,
+                                     accountID: "claude-work"))
+        let store = UsageStore(directory: files, codexContextWindow: { _ in nil })
+        store.reload()
+
+        XCTAssertEqual(store.limitText(for: SessionKey(providerID: .claude, externalSessionID: "p")), "5h 10%")
+        XCTAssertEqual(store.limitText(for: SessionKey(providerID: .claude, externalSessionID: "w")), "5h 80%")
+    }
+
+    func testClaudeAccountIDFollowsConfigDirectory() {
+        let home = URL(fileURLWithPath: "/Users/me")
+        XCTAssertNil(UsageReport.accountID(configDir: nil, home: home))
+        XCTAssertNil(UsageReport.accountID(configDir: "/Users/me/.claude", home: home))
+        XCTAssertEqual(UsageReport.accountID(configDir: "/Users/me/.claude-work", home: home), "claude-work")
+    }
+
         XCTAssertEqual(store.sevenDayText(for: stale), "7d 31%")
     }
 
