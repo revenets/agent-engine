@@ -2,6 +2,7 @@ import AppKit
 
 @MainActor
 final class AlertSoundPlayer {
+    static let codexApprovalsEnabledKey = "sounds.codexApprovalsEnabled"
     static let enabledKey = "sounds.enabled"
     static let volumeKey = "sounds.volume"
     static let defaultVolume = 1.0

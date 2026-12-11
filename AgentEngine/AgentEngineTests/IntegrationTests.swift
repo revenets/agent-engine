@@ -1172,3 +1172,32 @@ private extension AgentEvent {
                    terminalContext: nil, timestamp: timestamp)
     }
 }
+
+@MainActor
+final class CodexApprovalSoundTests: XCTestCase {
+    func testMutedCodexApprovalsRemainVisibleWithoutMutingOtherAlerts() {
+        let defaults = UserDefaults.standard
+        let key = AlertSoundPlayer.codexApprovalsEnabledKey
+        let previous = defaults.object(forKey: key)
+        defer {
+            if let previous { defaults.set(previous, forKey: key) }
+            else { defaults.removeObject(forKey: key) }
+        }
+        defaults.set(false, forKey: key)
+        let store = SessionStore()
+        var alerts: [AgentSessionState] = []
+        store.onStateChange = { alerts.append($0) }
+        store.receive(.mock(type: .approvalRequired))
+        XCTAssertEqual(store.sortedSessions.first?.state, .approvalRequired)
+        XCTAssertTrue(alerts.isEmpty)
+        store.receive(.mock(type: .attentionRequired))
+        store.receive(.mock(type: .failed))
+        store.receive(.mock(type: .turnCompleted, sessionID: "finished"))
+        store.receive(.mock(type: .approvalRequired, providerID: .claude))
+        XCTAssertEqual(alerts, [.waiting, .failed, .completed, .approvalRequired])
+        defaults.set(true, forKey: key)
+        store.receive(.mock(type: .approvalRequired))
+        XCTAssertEqual(alerts.last, .approvalRequired)
+        XCTAssertEqual(alerts.count, 5)
+    }
+}

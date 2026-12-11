@@ -161,18 +161,11 @@ final class SessionStore: ObservableObject {
     private func reportStateChange(_ state: AgentSessionState, for key: SessionKey, at timestamp: Date, now: Date) {
         // Events replayed from the inbox after a restart are old news.
         guard now.timeIntervalSince(timestamp) < Self.alertFreshness else { return }
-        if key.providerID == .codex, state == .approvalRequired {
-            // Remote automatic approval can resolve the request before a person needs to act.
-            let eventID = sessions[key]?.lastEventID
-            Task { [weak self] in
-                try? await Task.sleep(for: .seconds(3))
-                guard let self, self.sessions[key]?.state == .approvalRequired,
-                      self.sessions[key]?.lastEventID == eventID else { return }
-                self.onStateChange?(state)
-            }
-        } else {
-            onStateChange?(state)
+        if key.providerID == .codex, state == .approvalRequired,
+           UserDefaults.standard.object(forKey: AlertSoundPlayer.codexApprovalsEnabledKey) as? Bool == false {
+            return
         }
+        onStateChange?(state)
     }
     
     /// Called when the user opens a session's terminal: a finished turn is cleared, an open request stops blinking.

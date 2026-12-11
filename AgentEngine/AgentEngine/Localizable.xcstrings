@@ -1,6 +1,38 @@
 {
   "sourceLanguage" : "en",
   "strings" : {
+"Play sounds for Codex approval requests": {
+    "localizations": {
+      "uk": {
+        "stringUnit": {
+          "state": "translated",
+          "value": "Звук запитів дозволу Codex"
+        }
+      },
+      "de": {
+        "stringUnit": {
+          "state": "translated",
+          "value": "Töne für Codex-Genehmigungsanfragen abspielen"
+        }
+      }
+    }
+  },
+  "Turn off when using Approve for me. Approval requests remain visible in the agent list.": {
+    "localizations": {
+      "uk": {
+        "stringUnit": {
+          "state": "translated",
+          "value": "Вимкніть, якщо використовуєте Approve for me. Запити дозволу залишаться видимими у списку агентів."
+        }
+      },
+      "de": {
+        "stringUnit": {
+          "state": "translated",
+          "value": "Bei Verwendung von Approve for me ausschalten. Genehmigungsanfragen bleiben in der Agentenliste sichtbar."
+        }
+      }
+    }
+  },
     "%@ contains an invalid hooks configuration and was left unchanged." : {
       "localizations" : {
         "de" : { "stringUnit" : { "state" : "translated", "value" : "%1$@ enthält eine ungültige Hook-Konfiguration und wurde nicht verändert." } },

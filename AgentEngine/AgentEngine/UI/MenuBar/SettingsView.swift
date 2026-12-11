@@ -12,6 +12,7 @@ import SwiftUI
 
 struct SettingsView: View {
     @AppStorage(SessionWidgetController.alwaysOnTopKey) private var alwaysOnTop = false
+    @AppStorage(AlertSoundPlayer.codexApprovalsEnabledKey) private var codexApprovalSoundsEnabled = true
     @AppStorage(AlertSoundPlayer.enabledKey) private var soundsEnabled = true
     @AppStorage(AlertSoundPlayer.volumeKey) private var soundVolume = AlertSoundPlayer.defaultVolume
     @AppStorage(SessionWidgetController.collapsesAutomaticallyKey) private var collapsesAutomatically = false
@@ -68,6 +69,9 @@ struct SettingsView: View {
                 }
                 Toggle(language.string("Play sounds when an agent finishes, needs you or fails"), isOn: $soundsEnabled)
                 if soundsEnabled {
+                    Toggle(language.string("Play sounds for Codex approval requests"), isOn: $codexApprovalSoundsEnabled)
+                    Text(verbatim: language.string("Turn off when using Approve for me. Approval requests remain visible in the agent list."))
+                        .font(.caption).foregroundStyle(.secondary)
                     LabeledContent(language.string("Alert volume")) {
                         HStack(spacing: 6) {
                             Image(systemName: "speaker.fill")
