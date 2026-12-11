@@ -74,13 +74,23 @@ struct SettingsView: View {
     private enum Tab: String, CaseIterable, Identifiable {
         case general = "General", claude = "Claude Code", codex = "Codex", editors = "Editor terminals"
         var id: String { rawValue }
-        var icon: String {
+        @ViewBuilder var icon: some View {
             switch self {
-            case .general: "gearshape"
-            case .claude: "person.2"
-            case .codex: "terminal"
-            case .editors: "curlybraces"
+            case .general: Image(systemName: "gearshape")
+            case .claude: Self.providerIcon("ProviderClaudeOutline")
+            case .codex: Self.providerIcon("ProviderCodex")
+            case .editors: Image(systemName: "terminal")
             }
+        }
+
+        /// The sidebar sizes SwiftUI images itself and makes them small and soft. An NSImage with its own
+        /// point size is drawn as given.
+        private static func providerIcon(_ name: String) -> some View {
+            let size = NSSize(width: 20, height: 20)
+            let image = (NSImage(named: name)?.copy() as? NSImage) ?? NSImage()
+            image.size = size
+            image.isTemplate = true
+            return Image(nsImage: image).interpolation(.high)
         }
     }
 
@@ -89,7 +99,7 @@ struct SettingsView: View {
     var body: some View {
         NavigationSplitView {
             List(Tab.allCases, selection: $tab) { item in
-                Label(language.string(item.rawValue), systemImage: item.icon).tag(item)
+                Label { Text(language.string(item.rawValue)) } icon: { item.icon }.tag(item)
             }
             .navigationSplitViewColumnWidth(180)
             .toolbar(removing: .sidebarToggle)
