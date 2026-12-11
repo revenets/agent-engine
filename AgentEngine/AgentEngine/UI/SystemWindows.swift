@@ -94,3 +94,54 @@ private final class SettingsSpaceView: NSView {
         SettingsWindow.note(window)
     }
 }
+
+// MARK: - Menu bar panel
+
+/// The menu bar panel is sized by its content and, when that changes, SwiftUI can leave it offset from
+/// the menu bar with its old shadow behind. This pins the panel's top edge just under the menu bar after
+/// every resize, and closes the agent flyout when the panel loses focus.
+struct MenuPanelAnchor: NSViewRepresentable {
+    func makeNSView(context: Context) -> NSView { MenuPanelAnchorView() }
+    func updateNSView(_ nsView: NSView, context: Context) {}
+}
+
+private final class MenuPanelAnchorView: NSView {
+    private static let gap: CGFloat = 4
+    private var isAdjusting = false
+    private var observers: [NSObjectProtocol] = []
+
+    override func viewDidMoveToWindow() {
+        super.viewDidMoveToWindow()
+        observers.forEach(NotificationCenter.default.removeObserver)
+        observers = []
+        guard let window else { return }
+        let center = NotificationCenter.default
+        observers = [
+            center.addObserver(forName: NSWindow.didBecomeKeyNotification, object: window, queue: .main) { [weak self] _ in
+                MainActor.assumeIsolated { self?.pin(window) }
+            },
+            center.addObserver(forName: NSWindow.didResignKeyNotification, object: window, queue: .main) { _ in
+                MainActor.assumeIsolated { MenuFlyout.shared.hide() }
+            },
+            center.addObserver(forName: NSWindow.didResizeNotification, object: window, queue: .main) { [weak self] _ in
+                MainActor.assumeIsolated { self?.pin(window) }
+            },
+        ]
+        if window.isKeyWindow { pin(window) }
+    }
+
+    private func pin(_ window: NSWindow) {
+        guard !isAdjusting, let screen = window.screen ?? NSScreen.main else { return }
+        isAdjusting = true
+        defer { isAdjusting = false }
+        let top = screen.visibleFrame.maxY - Self.gap
+        if abs(window.frame.maxY - top) > 0.5 {
+            var frame = window.frame
+            frame.origin.y = top - frame.height
+            window.setFrame(frame, display: true)
+        }
+        window.invalidateShadow()
+    }
+
+    deinit { observers.forEach(NotificationCenter.default.removeObserver) }
+}

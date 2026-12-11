@@ -17,21 +17,13 @@ struct MenuContentView: View {
     @AppStorage(HandoffSkill.enabledKey) private var handoffsEnabled = false
     private let focusService = SessionFocusService()
     
+    @ObservedObject private var flyout = MenuFlyout.shared
+    @State private var cardTops: [AccountSlot.ID: CGFloat] = [:]
+
     var body: some View {
         let sessions = store.sortedSessions
         VStack(alignment: .leading, spacing: 0) {
-            header(for: sessions)
-            Divider().padding(.vertical, 6)
-            
-            if sessions.isEmpty {
-                emptyState
-            } else if usage.showsFiveHourCountdown {
-                TimelineView(.periodic(from: .now, by: 1)) { context in
-                    sessionList(sessions, now: context.date)
-                }
-            } else {
-                sessionList(sessions, now: .now)
-            }
+            overview(sessions)
             #if DEBUG
             Divider().padding(.vertical, 6)
             DisclosureGroup("Debug events") {
@@ -44,7 +36,7 @@ struct MenuContentView: View {
             .font(.caption)
             .padding(.horizontal, 8)
             #endif
-            
+
             Divider().padding(.vertical, 6)
             if handoffsEnabled {
                 MenuItemButton(title: "Handoffs") {
@@ -62,19 +54,30 @@ struct MenuContentView: View {
         }
         .padding(6)
         .frame(width: 340, alignment: .leading)
+        .background(MenuPanelAnchor())
+        .onDisappear { flyout.hide() }
     }
-    
-    private func sessionList(_ sessions: [AgentSession], now: Date) -> some View {
-        SessionListView(
-            sessions: sessions,
-            now: now,
-            onSelect: { session in
-                focusService.focus(session)
-                store.acknowledge(session.id)
-            },
-            onMarkHandled: { store.markHandled($0) },
-            onRemove: { store.remove($0) }
-        )
+
+    /// The same cards every time, so the panel keeps its height when sessions come and go.
+    private func overview(_ sessions: [AgentSession]) -> some View {
+        VStack(alignment: .leading, spacing: 0) {
+            header(for: sessions)
+            Divider().padding(.vertical, 6)
+            TimelineView(.periodic(from: .now, by: usage.showsFiveHourCountdown ? 1 : 30)) { context in
+                VStack(spacing: 6) {
+                    ForEach(AccountSlot.all()) { slot in
+                        let own = slot.sessions(in: sessions, usage: usage)
+                        AccountCard(slot: slot, sessions: own,
+                                    limits: usage.planLimits[.init(providerID: slot.providerID, accountID: slot.accountID)],
+                                    isSelected: flyout.slotID == slot.id,
+                                    now: context.date) {
+                            flyout.toggle(slot, cardTop: cardTops[slot.id] ?? 0, store: store, usage: usage)
+                        }
+                        .onGeometryChange(for: CGFloat.self, of: { $0.frame(in: .global).minY }) { cardTops[slot.id] = $0 }
+                    }
+                }
+            }
+        }
     }
 
     private func header(for sessions: [AgentSession]) -> some View {
@@ -106,7 +109,7 @@ struct MenuContentView: View {
                 .foregroundStyle(.tertiary)
             Text("No agent sessions")
                 .font(.system(size: 12, weight: .medium))
-            Text("Start Claude Code or Codex in a terminal. Connect them in Settings if you haven’t yet.")
+            Text("Start Claude Code or Codex in a terminal to see its agents here.")
                 .font(.caption)
                 .foregroundStyle(.secondary)
                 .multilineTextAlignment(.center)

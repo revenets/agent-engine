@@ -151,7 +151,7 @@ private struct AttentionDot: View {
     }
 }
 
-private struct ProviderIcon: View {
+struct ProviderIcon: View {
     let provider: ProviderID
 
     @Environment(\.widgetScale) private var scale
