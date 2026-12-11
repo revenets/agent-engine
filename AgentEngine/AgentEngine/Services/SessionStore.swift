@@ -129,7 +129,7 @@ final class SessionStore: ObservableObject {
                 let updated = reducer.reduceLateEvent(current, event: event)
                 if updated != current {
                     sessions[key] = updated
-                    if updated.state != current.state { reportStateChange(updated.state, at: event.timestamp, now: now) }
+                    if updated.state != current.state { reportStateChange(updated.state, for: key, at: event.timestamp, now: now) }
                 }
                 return
             }
@@ -154,13 +154,25 @@ final class SessionStore: ObservableObject {
             false
         }
         if isNewAlert || updated.state != previous?.state {
-            reportStateChange(updated.state, at: event.timestamp, now: now)
+            reportStateChange(updated.state, for: key, at: event.timestamp, now: now)
         }
     }
 
-    private func reportStateChange(_ state: AgentSessionState, at timestamp: Date, now: Date) {
+    private func reportStateChange(_ state: AgentSessionState, for key: SessionKey, at timestamp: Date, now: Date) {
         // Events replayed from the inbox after a restart are old news.
-        if now.timeIntervalSince(timestamp) < Self.alertFreshness { onStateChange?(state) }
+        guard now.timeIntervalSince(timestamp) < Self.alertFreshness else { return }
+        if key.providerID == .codex, state == .approvalRequired {
+            // Remote automatic approval can resolve the request before a person needs to act.
+            let eventID = sessions[key]?.lastEventID
+            Task { [weak self] in
+                try? await Task.sleep(for: .seconds(3))
+                guard let self, self.sessions[key]?.state == .approvalRequired,
+                      self.sessions[key]?.lastEventID == eventID else { return }
+                self.onStateChange?(state)
+            }
+        } else {
+            onStateChange?(state)
+        }
     }
     
     /// Called when the user opens a session's terminal: a finished turn is cleared, an open request stops blinking.
