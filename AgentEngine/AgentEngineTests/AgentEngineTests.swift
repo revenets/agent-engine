@@ -7,7 +7,6 @@
 
 import Foundation
 import XCTest
-import SwiftUI
 @testable import AgentEngine
 
 @MainActor
@@ -605,20 +604,7 @@ final class AgentEngineTests: XCTestCase {
 
 }
 
-final class MenuPanelGeometryTests: XCTestCase {
-    func testOverflowIncludesTheFullWindowFrameInBothCoordinateSystems() {
-        let window = CGRect(x: -6, y: -9, width: 352, height: 220)
-        let content = CGRect(x: 0, y: 0, width: 340, height: 200)
-        let unflipped = MenuPanelGeometry.overflow(content: content, window: window, flipped: false)
-        XCTAssertEqual(unflipped.leading, 6)
-        XCTAssertEqual(unflipped.trailing, 6)
-        XCTAssertEqual(unflipped.top, 11)
-        XCTAssertEqual(unflipped.bottom, 9)
-        let flipped = MenuPanelGeometry.overflow(content: content, window: window, flipped: true)
-        XCTAssertEqual(flipped.top, 9)
-        XCTAssertEqual(flipped.bottom, 11)
-    }
-}
+
 
 private extension AgentEngineTests {
     func makeSession(

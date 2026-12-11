@@ -62,7 +62,6 @@ struct MenuContentView: View {
         }
         .padding(6)
         .frame(width: 340, alignment: .leading)
-        .modifier(MenuPanelChrome())
     }
     
     private func sessionList(_ sessions: [AgentSession], now: Date) -> some View {
