@@ -41,17 +41,12 @@ struct HandoffHistoryView: View {
                         }
                     )) {
                         ForEach(notes.filter { $0.project == project }) { note in
-                            VStack(alignment: .leading, spacing: 2) {
-                                Text(verbatim: rowTitle(note))
-                                Text(note.updated, format: .relative(presentation: .named))
-                                    .font(.caption)
-                                    .foregroundStyle(.secondary)
-                            }
-                            .tag(note.id)
+                            noteRow(note).tag(note.id)
                         }
                     } header: {
-                        Text(URL(fileURLWithPath: project).lastPathComponent)
+                        projectHeader(project)
                     }
+                    .headerProminence(.increased)
                 }
             }
             .navigationSplitViewColumnWidth(min: 180, ideal: 220)
@@ -70,6 +65,52 @@ struct HandoffHistoryView: View {
         .onChange(of: enabled) { _, on in
             if !on { dismiss() }
         }
+    }
+
+    /// The project is the heading of its group: folder, full-contrast name and how many notes it holds.
+    private func projectHeader(_ project: String) -> some View {
+        HStack(spacing: 6) {
+            Image(systemName: "folder.fill").foregroundStyle(.secondary)
+            Text(URL(fileURLWithPath: project).lastPathComponent)
+                .font(.system(size: 13, weight: .semibold))
+                .foregroundStyle(.primary)
+                .lineLimit(1)
+                .truncationMode(.middle)
+            Text("\(notes.filter { $0.project == project }.count)")
+                .font(.system(size: 12).monospacedDigit())
+                .foregroundStyle(.secondary)
+            Spacer(minLength: 4)
+        }
+        .textCase(nil)
+        .padding(.top, 2)
+        .padding(.bottom, 8)
+    }
+
+    private func noteRow(_ note: HandoffNote) -> some View {
+        HStack(spacing: 8) {
+            ProviderGlyph.image(for: note.owner.providerID, size: 16)
+            VStack(alignment: .leading, spacing: 1) {
+                Text(verbatim: note.owner == .claude ? "Claude" : "Codex")
+                Text(note.updated, format: .relative(presentation: .named))
+                    .font(.caption)
+                    .foregroundStyle(.secondary)
+            }
+            Spacer(minLength: 4)
+            statusBadge(note.status, isSelected: note.id == selection)
+        }
+        .padding(.vertical, 2)
+        .padding(.leading, 10)
+    }
+
+    private func statusBadge(_ status: HandoffNote.Status, isSelected: Bool) -> some View {
+        let color: Color = switch status {
+        case .working: Color(red: 0.93, green: 0.63, blue: 0.27)
+        case .ready: Color(red: 0.38, green: 0.78, blue: 0.48)
+        case .done: .secondary
+        }
+        return Text(verbatim: language.string(status.rawValue.capitalized))
+            .font(.caption)
+            .foregroundStyle(isSelected ? AnyShapeStyle(.white.opacity(0.85)) : AnyShapeStyle(color))
     }
 
     private func noteDetail(_ note: HandoffNote) -> some View {
@@ -109,12 +150,6 @@ struct HandoffHistoryView: View {
                 .textSelection(.enabled)
                 .frame(maxWidth: .infinity, alignment: .leading)
         }
-    }
-
-    private func rowTitle(_ note: HandoffNote) -> String {
-        let status = language.string(note.status.rawValue.capitalized)
-        let owner = note.owner == .claude ? "Claude" : "Codex"
-        return "\(owner) · \(status)"
     }
 
     private func delete(_ note: HandoffNote) {

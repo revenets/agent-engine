@@ -77,20 +77,10 @@ struct SettingsView: View {
         @ViewBuilder var icon: some View {
             switch self {
             case .general: Image(systemName: "gearshape")
-            case .claude: Self.providerIcon("ProviderClaudeOutline")
-            case .codex: Self.providerIcon("ProviderCodex")
+            case .claude: ProviderGlyph.image(for: .claude)
+            case .codex: ProviderGlyph.image(for: .codex)
             case .editors: Image(systemName: "terminal")
             }
-        }
-
-        /// The sidebar sizes SwiftUI images itself and makes them small and soft. An NSImage with its own
-        /// point size is drawn as given.
-        private static func providerIcon(_ name: String) -> some View {
-            let size = NSSize(width: 20, height: 20)
-            let image = (NSImage(named: name)?.copy() as? NSImage) ?? NSImage()
-            image.size = size
-            image.isTemplate = true
-            return Image(nsImage: image).interpolation(.high)
         }
     }
 
