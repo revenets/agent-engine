@@ -87,13 +87,13 @@ struct SettingsView: View {
     @State private var tab = Tab.general
 
     var body: some View {
-        HStack(spacing: 0) {
+        NavigationSplitView {
             List(Tab.allCases, selection: $tab) { item in
                 Label(language.string(item.rawValue), systemImage: item.icon).tag(item)
             }
-            .listStyle(.sidebar)
-            .frame(width: 180)
-            Divider()
+            .navigationSplitViewColumnWidth(180)
+            .toolbar(removing: .sidebarToggle)
+        } detail: {
             Group {
                 switch tab {
                 case .general: generalTab
@@ -103,10 +103,11 @@ struct SettingsView: View {
                 }
             }
             .formStyle(.grouped)
+            .navigationTitle(language.string(tab.rawValue))
         }
         .frame(width: 780, height: 560)
-        .onAppear(perform: discoverAccounts)
         .background(SettingsSpaceAnchor())
+        .onAppear(perform: discoverAccounts)
         .alert(language.string("Choose an executable Codex file."), isPresented: $invalidCodexExecutable) {}
     }
 
@@ -370,43 +371,44 @@ private struct EditorBridgeRow: View {
     }
 }
 
-/// One Claude account: connect its hooks, name it, and copy the command that starts it.
+/// One Claude account: connect its hooks; rename, copy the launch command and remove live in the "…" menu.
 private struct ClaudeAccountRow: View {
     let account: ClaudeAccount
     let language: AppLanguage
     let onRename: (String) -> Void
     let onRemove: (() -> Void)?
 
-    @State private var name: String
-
-    init(account: ClaudeAccount, language: AppLanguage, onRename: @escaping (String) -> Void, onRemove: (() -> Void)?) {
-        self.account = account
-        self.language = language
-        self.onRename = onRename
-        self.onRemove = onRemove
-        _name = State(initialValue: account.name)
-    }
+    @State private var isRenaming = false
+    @State private var draft = ""
 
     var body: some View {
-        VStack(alignment: .leading, spacing: 6) {
-            IntegrationRow(title: title, configurator: .claude(configDirectory: account.url), language: language)
-            HStack {
-                TextField(language.string("Name"), text: $name, prompt: Text(verbatim: language.string("Account name")))
-                    .textFieldStyle(.roundedBorder)
-                    .frame(maxWidth: 200)
-                    .onSubmit { onRename(name) }
-                    .onChange(of: name) { _, value in onRename(value) }
+        IntegrationRow(title: title, configurator: .claude(configDirectory: account.url), language: language) {
+            Menu {
+                Button(language.string("Rename…")) {
+                    draft = account.name
+                    isRenaming = true
+                }
                 Button(language.string("Copy launch command")) {
                     NSPasteboard.general.clearContents()
                     NSPasteboard.general.setString(account.launchCommand, forType: .string)
                 }
-                Spacer()
                 if let onRemove {
+                    Divider()
                     Button(language.string("Remove"), role: .destructive, action: onRemove)
                 }
+            } label: {
+                Image(systemName: "ellipsis.circle")
             }
+            .menuStyle(.borderlessButton)
+            .menuIndicator(.hidden)
+            .fixedSize()
+            .accessibilityLabel(language.string("Options"))
         }
-        .padding(.vertical, 2)
+        .alert(language.string("Rename account"), isPresented: $isRenaming) {
+            TextField(language.string("Account name"), text: $draft)
+            Button(language.string("Save")) { onRename(draft) }
+            Button(language.string("Cancel"), role: .cancel) {}
+        }
     }
 
     private var title: String {
@@ -415,11 +417,12 @@ private struct ClaudeAccountRow: View {
     }
 }
 
-private struct IntegrationRow: View {
+private struct IntegrationRow<Extra: View>: View {
     let title: String
     let configurator: HookConfigurator
     let language: AppLanguage
     var note: String?
+    @ViewBuilder var extra: Extra
     
     @State private var status: HookConfigurator.Status = .notConnected
     @State private var errorMessage: String?
@@ -443,6 +446,7 @@ private struct IntegrationRow: View {
             if status != .connected {
                 Button(language.string(connectTitle)) { perform(configurator.connect) }
             }
+            extra
         }
         .onAppear { status = configurator.status() }
     }
@@ -472,5 +476,11 @@ private struct IntegrationRow: View {
             errorMessage = error.localizedDescription
         }
         status = configurator.status()
+    }
+}
+
+extension IntegrationRow where Extra == EmptyView {
+    init(title: String, configurator: HookConfigurator, language: AppLanguage, note: String? = nil) {
+        self.init(title: title, configurator: configurator, language: language, note: note) { EmptyView() }
     }
 }

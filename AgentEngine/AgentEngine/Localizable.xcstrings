@@ -243,6 +243,36 @@
         "uk" : { "stringUnit" : { "state" : "translated", "value" : "Кожен акаунт має власні ліміти. Назви показуються у списку агентів." } }
       }
     },
+    "Rename…" : {
+      "localizations" : {
+        "de" : { "stringUnit" : { "state" : "translated", "value" : "Umbenennen…" } },
+        "uk" : { "stringUnit" : { "state" : "translated", "value" : "Перейменувати…" } }
+      }
+    },
+    "Options" : {
+      "localizations" : {
+        "de" : { "stringUnit" : { "state" : "translated", "value" : "Optionen" } },
+        "uk" : { "stringUnit" : { "state" : "translated", "value" : "Опції" } }
+      }
+    },
+    "Rename account" : {
+      "localizations" : {
+        "de" : { "stringUnit" : { "state" : "translated", "value" : "Konto umbenennen" } },
+        "uk" : { "stringUnit" : { "state" : "translated", "value" : "Перейменувати акаунт" } }
+      }
+    },
+    "Save" : {
+      "localizations" : {
+        "de" : { "stringUnit" : { "state" : "translated", "value" : "Sichern" } },
+        "uk" : { "stringUnit" : { "state" : "translated", "value" : "Зберегти" } }
+      }
+    },
+    "Cancel" : {
+      "localizations" : {
+        "de" : { "stringUnit" : { "state" : "translated", "value" : "Abbrechen" } },
+        "uk" : { "stringUnit" : { "state" : "translated", "value" : "Скасувати" } }
+      }
+    },
     "Not connected" : {
       "localizations" : {
         "de" : { "stringUnit" : { "state" : "translated", "value" : "Nicht verbunden" } },
