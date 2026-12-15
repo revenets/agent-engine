@@ -108,7 +108,7 @@ final class AgentEngineTests: XCTestCase {
         )
     }
 
-    func testClaudeBackgroundWorkGetsItsOwnRowWhenTheProjectHasMultipleTabs() throws {
+    func testClaudeBackgroundWorkIsNotListedWhenTheProjectHasMultipleTabs() throws {
         let store = SessionStore()
         let start = Date.now
         let foreground = makeEvent(type: .sessionStarted, providerID: .claude, externalSessionID: "foreground",
@@ -122,11 +122,8 @@ final class AgentEngineTests: XCTestCase {
                                                  statusUpdatedAt: start + 1, isWorking: true)
         store.updateClaudeBackgroundSessions([job])
 
-        let background = try XCTUnwrap(store.sortedSessions.first { $0.id.externalSessionID == job.sessionID })
-        XCTAssertEqual(background.state, .running)
-        XCTAssertEqual(background.isClaudeBackground, true)
+        XCTAssertEqual(store.sortedSessions.map(\.id), [foreground.sessionKey, second.sessionKey])
         XCTAssertEqual(store.sessions[foreground.sessionKey]?.state, .idle)
-        XCTAssertEqual(store.globalState, .running)
 
         store.updateClaudeBackgroundSessions([])
         XCTAssertEqual(store.sortedSessions.map(\.id), [foreground.sessionKey, second.sessionKey])
@@ -151,6 +148,24 @@ final class AgentEngineTests: XCTestCase {
         XCTAssertEqual(row.backgroundTaskCount, 1)
         XCTAssertEqual(row.terminalContext, terminal)
         XCTAssertEqual(row.id, foreground.sessionKey)
+    }
+
+    func testDaemonJobWithoutParentUsesTheOnlyTabForItsProject() throws {
+        let store = SessionStore()
+        let start = Date.now
+        let terminal = TerminalContext(applicationBundleID: "com.apple.Terminal", tty: "/dev/ttys001", agentProcessID: 10)
+        let tab = makeEvent(type: .sessionStarted, providerID: .claude, externalSessionID: "attached-tab",
+                            timestamp: start, terminal: terminal)
+        store.receive(tab)
+        store.updateClaudeBackgroundSessions([
+            .init(processID: 42, sessionID: "job", parentSessionID: nil,
+                  workingDirectory: "/tmp/test-project", createdAt: start - 60, statusUpdatedAt: start + 1, isWorking: true)
+        ])
+
+        let rows = store.sortedSessions
+        XCTAssertEqual(rows.map(\.id), [tab.sessionKey])
+        XCTAssertEqual(rows.first?.displayState, .running)
+        XCTAssertEqual(rows.first?.terminalContext, terminal)
     }
 
     func testClaudeBackgroundWorkUsesItsParentRowWhenTheConversationMatches() throws {
