@@ -68,8 +68,6 @@ struct AgentSession: Identifiable, Codable, Equatable, Sendable {
     /// Opaque ids of background shell commands still running. Their command lines are never stored.
     @DecodedDefault var shellTaskIDs: Set<String> = []
     var shellTaskTracking: TaskTracking?
-    /// Set on rows created from Claude's live background session list.
-    var isClaudeBackground: Bool?
 
     var needsAction: Bool { state.needsAction }
     var displayState: AgentSessionState {

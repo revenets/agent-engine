@@ -52,6 +52,7 @@ final class SessionStore: ObservableObject {
             let key = SessionKey(providerID: .claude, externalSessionID: report.sessionID)
             if visible[key] != nil { continue }
 
+            // A job with no single tab to join is not listed: only agents the user works in a terminal get a row.
             if let key = displayParent(for: report), var row = visible[key] {
                 var forks = row.claudeForks ?? [:]
                 // The registry PID can be a wrapper around the worker that sends hooks.
@@ -66,29 +67,26 @@ final class SessionStore: ObservableObject {
                 forks[pid] = fork
                 row.claudeForks = forks
                 visible[row.id] = row
-            } else if report.isWorking {
-                visible[key] = AgentSession(id: key, projectName: HookEventMapper.projectName(for: report.workingDirectory),
-                                            workingDirectory: report.workingDirectory, state: .running,
-                                            createdAt: report.createdAt, updatedAt: report.statusUpdatedAt,
-                                            isClaudeBackground: true)
             }
         }
         return visible.values.sorted { $0.createdAt < $1.createdAt }
     }
 
     private func displayParent(for report: ClaudeBackgroundSessions.Report) -> SessionKey? {
-        guard let parentID = report.parentSessionID else { return nil }
-        let parent = SessionKey(providerID: .claude, externalSessionID: parentID)
-        if sessions[parent] != nil { return parent }
+        if let parentID = report.parentSessionID {
+            let parent = SessionKey(providerID: .claude, externalSessionID: parentID)
+            if sessions[parent] != nil { return parent }
+        }
 
-        // A resumed project can have a new conversation ID. Group the work with its tab only when that tab is unique.
+        // A resumed project can have a new conversation ID, and a tab that /resume attached to a daemon job runs
+        // under a stub session of its own. Group the work with the project's most recently used tab.
         let project = URL(fileURLWithPath: report.workingDirectory).resolvingSymlinksInPath().path
-        let candidates = sessions.values.filter { session in
-            guard session.id.providerID == .claude, let directory = session.workingDirectory else { return false }
+        return sessions.values.filter { session in
+            guard session.id.providerID == .claude, session.terminalContext?.agentProcessID != nil,
+                  let directory = session.workingDirectory else { return false }
             return URL(fileURLWithPath: directory).resolvingSymlinksInPath().path == project
         }
-        guard candidates.count == 1, let terminal = candidates.first, terminal.terminalContext?.agentProcessID != nil else { return nil }
-        return terminal.id
+        .max { $0.updatedAt < $1.updatedAt }?.id
     }
     
     var globalState: AgentSessionState {

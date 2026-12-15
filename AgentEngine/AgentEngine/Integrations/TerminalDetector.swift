@@ -38,10 +38,12 @@ nonisolated enum TerminalDetector {
         return executableIsNamed(name, processID: processID)
     }
 
-    /// Claude's `--fork-session` process is a background copy of a conversation, not another agent the user started.
-    /// The argument list is only checked for that flag and is never stored.
+    /// Claude's `--fork-session` process is a background copy of a conversation, and `--bg-spare` is an idle worker
+    /// pre-started by `claude daemon`. Neither is an agent the user started and neither has a tab to open.
+    /// The argument list is only checked for these flags and is never stored.
     static func isForkedAgent(processID: Int32) -> Bool {
-        arguments(of: processID).contains("--fork-session")
+        let args = arguments(of: processID)
+        return args.contains("--fork-session") || args.contains("--bg-spare")
     }
 
     /// The conversation a `--fork-session` process was split from, read from its `--resume` argument.

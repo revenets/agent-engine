@@ -287,6 +287,17 @@ private struct ProviderSessionGroup: View {
 
     private var provider: ProviderID { sessions[0].id.providerID }
 
+    /// A tab attached to a daemon job is only a viewer. The job does the work, so its model is the one in use.
+    private func workingBackgroundModel(of session: AgentSession) -> String? {
+        session.claudeForks?.values
+            .filter(\.isWorking)
+            .sorted { $0.updatedAt > $1.updatedAt }
+            .lazy.compactMap { fork in
+                fork.sessionID.flatMap { model(SessionKey(providerID: .claude, externalSessionID: $0)) }
+            }
+            .first
+    }
+
     var body: some View {
         VStack(alignment: .leading, spacing: 1 * scale) {
             header
@@ -294,7 +305,7 @@ private struct ProviderSessionGroup: View {
                 GroupedSessionRow(
                     session: session,
                     now: now,
-                    model: model(session.id),
+                    model: workingBackgroundModel(of: session) ?? model(session.id),
                     contextPercent: contextPercent(session.id),
                     contextText: contextText(session.id),
                     isCompact: isCompact,
@@ -390,7 +401,7 @@ private struct GroupedSessionRow: View {
             .frame(maxWidth: .infinity, alignment: .leading)
             .layoutPriority(0)
             .accessibilityLabel(accessibilityLabel(shellCount: shellOutputs.count))
-            .accessibilityHint(session.isClaudeBackground == true ? "Opens the project folder" : "Opens the terminal running this agent")
+            .accessibilityHint("Opens the terminal running this agent")
 
             if session.backgroundTaskCount > 0 {
                 BackgroundTaskBadge(count: session.backgroundTaskCount, tooltip: BackgroundTaskBadge.tip(for: session))
@@ -416,7 +427,7 @@ private struct GroupedSessionRow: View {
                 .accessibilityHidden(true)
             }
 
-            if isHovered, !isCompact, session.isClaudeBackground != true {
+            if isHovered, !isCompact {
                 if let onMarkHandled, session.state != .idle {
                     RowActionButton(systemImage: "checkmark.circle", help: "Mark handled", action: onMarkHandled)
                 }

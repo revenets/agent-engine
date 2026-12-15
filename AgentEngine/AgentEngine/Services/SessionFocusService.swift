@@ -37,12 +37,6 @@ struct SessionFocusService {
     }
 
     private func performFocus(_ session: AgentSession) async {
-        if session.isClaudeBackground == true {
-            if let directory = session.workingDirectory {
-                NSWorkspace.shared.open(URL(fileURLWithPath: directory, isDirectory: true))
-            }
-            return
-        }
         var located = session
         located.terminalContext = Self.focusContext(stored: session.terminalContext, resolved: interactiveTerminal(of: session))
         if let editor = EditorBridge.Editor.forBundleID(located.terminalContext?.applicationBundleID),

@@ -108,12 +108,12 @@ final class AgentEngineTests: XCTestCase {
         )
     }
 
-    func testClaudeBackgroundWorkGetsItsOwnRowWhenTheProjectHasMultipleTabs() throws {
+    func testDaemonJobJoinsTheMostRecentlyUsedTabWhenTheProjectHasMultipleTabs() throws {
         let store = SessionStore()
         let start = Date.now
-        let foreground = makeEvent(type: .sessionStarted, providerID: .claude, externalSessionID: "foreground",
-                                   timestamp: start)
-        store.receive(foreground)
+        let first = makeEvent(type: .sessionStarted, providerID: .claude, externalSessionID: "foreground",
+                              timestamp: start, terminal: TerminalContext(agentProcessID: 10))
+        store.receive(first)
         let second = makeEvent(type: .sessionStarted, providerID: .claude, externalSessionID: "other-tab",
                                timestamp: start + 1, terminal: TerminalContext(agentProcessID: 11))
         store.receive(second)
@@ -122,14 +122,14 @@ final class AgentEngineTests: XCTestCase {
                                                  statusUpdatedAt: start + 1, isWorking: true)
         store.updateClaudeBackgroundSessions([job])
 
-        let background = try XCTUnwrap(store.sortedSessions.first { $0.id.externalSessionID == job.sessionID })
-        XCTAssertEqual(background.state, .running)
-        XCTAssertEqual(background.isClaudeBackground, true)
-        XCTAssertEqual(store.sessions[foreground.sessionKey]?.state, .idle)
+        let rows = store.sortedSessions
+        XCTAssertEqual(rows.map(\.id), [first.sessionKey, second.sessionKey])
+        XCTAssertEqual(rows.first { $0.id == second.sessionKey }?.backgroundTaskCount, 1)
+        XCTAssertEqual(rows.first { $0.id == first.sessionKey }?.backgroundTaskCount, 0)
         XCTAssertEqual(store.globalState, .running)
 
         store.updateClaudeBackgroundSessions([])
-        XCTAssertEqual(store.sortedSessions.map(\.id), [foreground.sessionKey, second.sessionKey])
+        XCTAssertEqual(store.sortedSessions.map(\.id), [first.sessionKey, second.sessionKey])
         XCTAssertEqual(store.globalState, .idle)
     }
 
@@ -151,6 +151,24 @@ final class AgentEngineTests: XCTestCase {
         XCTAssertEqual(row.backgroundTaskCount, 1)
         XCTAssertEqual(row.terminalContext, terminal)
         XCTAssertEqual(row.id, foreground.sessionKey)
+    }
+
+    func testDaemonJobWithoutParentUsesTheOnlyTabForItsProject() throws {
+        let store = SessionStore()
+        let start = Date.now
+        let terminal = TerminalContext(applicationBundleID: "com.apple.Terminal", tty: "/dev/ttys001", agentProcessID: 10)
+        let tab = makeEvent(type: .sessionStarted, providerID: .claude, externalSessionID: "attached-tab",
+                            timestamp: start, terminal: terminal)
+        store.receive(tab)
+        store.updateClaudeBackgroundSessions([
+            .init(processID: 42, sessionID: "job", parentSessionID: nil,
+                  workingDirectory: "/tmp/test-project", createdAt: start - 60, statusUpdatedAt: start + 1, isWorking: true)
+        ])
+
+        let rows = store.sortedSessions
+        XCTAssertEqual(rows.map(\.id), [tab.sessionKey])
+        XCTAssertEqual(rows.first?.displayState, .running)
+        XCTAssertEqual(rows.first?.terminalContext, terminal)
     }
 
     func testClaudeBackgroundWorkUsesItsParentRowWhenTheConversationMatches() throws {
