@@ -79,14 +79,14 @@ final class SessionStore: ObservableObject {
         }
 
         // A resumed project can have a new conversation ID, and a tab that /resume attached to a daemon job runs
-        // under a stub session of its own. Group the work with its tab only when that tab is unique.
+        // under a stub session of its own. Group the work with the project's most recently used tab.
         let project = URL(fileURLWithPath: report.workingDirectory).resolvingSymlinksInPath().path
-        let candidates = sessions.values.filter { session in
-            guard session.id.providerID == .claude, let directory = session.workingDirectory else { return false }
+        return sessions.values.filter { session in
+            guard session.id.providerID == .claude, session.terminalContext?.agentProcessID != nil,
+                  let directory = session.workingDirectory else { return false }
             return URL(fileURLWithPath: directory).resolvingSymlinksInPath().path == project
         }
-        guard candidates.count == 1, let terminal = candidates.first, terminal.terminalContext?.agentProcessID != nil else { return nil }
-        return terminal.id
+        .max { $0.updatedAt < $1.updatedAt }?.id
     }
     
     var globalState: AgentSessionState {

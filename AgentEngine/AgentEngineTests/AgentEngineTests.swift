@@ -108,12 +108,12 @@ final class AgentEngineTests: XCTestCase {
         )
     }
 
-    func testClaudeBackgroundWorkIsNotListedWhenTheProjectHasMultipleTabs() throws {
+    func testDaemonJobJoinsTheMostRecentlyUsedTabWhenTheProjectHasMultipleTabs() throws {
         let store = SessionStore()
         let start = Date.now
-        let foreground = makeEvent(type: .sessionStarted, providerID: .claude, externalSessionID: "foreground",
-                                   timestamp: start)
-        store.receive(foreground)
+        let first = makeEvent(type: .sessionStarted, providerID: .claude, externalSessionID: "foreground",
+                              timestamp: start, terminal: TerminalContext(agentProcessID: 10))
+        store.receive(first)
         let second = makeEvent(type: .sessionStarted, providerID: .claude, externalSessionID: "other-tab",
                                timestamp: start + 1, terminal: TerminalContext(agentProcessID: 11))
         store.receive(second)
@@ -122,11 +122,14 @@ final class AgentEngineTests: XCTestCase {
                                                  statusUpdatedAt: start + 1, isWorking: true)
         store.updateClaudeBackgroundSessions([job])
 
-        XCTAssertEqual(store.sortedSessions.map(\.id), [foreground.sessionKey, second.sessionKey])
-        XCTAssertEqual(store.sessions[foreground.sessionKey]?.state, .idle)
+        let rows = store.sortedSessions
+        XCTAssertEqual(rows.map(\.id), [first.sessionKey, second.sessionKey])
+        XCTAssertEqual(rows.first { $0.id == second.sessionKey }?.backgroundTaskCount, 1)
+        XCTAssertEqual(rows.first { $0.id == first.sessionKey }?.backgroundTaskCount, 0)
+        XCTAssertEqual(store.globalState, .running)
 
         store.updateClaudeBackgroundSessions([])
-        XCTAssertEqual(store.sortedSessions.map(\.id), [foreground.sessionKey, second.sessionKey])
+        XCTAssertEqual(store.sortedSessions.map(\.id), [first.sessionKey, second.sessionKey])
         XCTAssertEqual(store.globalState, .idle)
     }
 
